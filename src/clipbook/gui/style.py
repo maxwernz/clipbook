@@ -5,8 +5,9 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
-from PySide6.QtWidgets import QApplication, QStyleFactory
+from PySide6.QtCore import QEvent, QObject, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QPainter, QPalette
+from PySide6.QtWidgets import QApplication, QComboBox, QFrame, QMenu, QStyleFactory
 
 ACCENT = "#0160b2"
 ACCENT_HOVER = "#014d8e"
@@ -24,7 +25,6 @@ QMainWindow, QDialog, #page {{ background: {BG}; }}
 QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}
 
 #sidebar {{ background: #ffffff; border-right: 1px solid {BORDER}; }}
-#appName {{ font-size: 13px; font-weight: 700; color: {ACCENT}; }}
 #appSub {{ color: {MUTED}; font-size: 11px; }}
 #navButton {{ text-align: left; padding: 9px 14px; border: none; border-radius: 8px;
               font-size: 14px; background: transparent; }}
@@ -71,11 +71,12 @@ QToolButton#more::menu-indicator {{ image: none; }}
 QLineEdit, QComboBox, QPlainTextEdit {{ padding: 6px 8px; border: 1px solid #cfd6e1; border-radius: 6px;
                                          background: #ffffff; selection-background-color: {ACCENT}; }}
 QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus {{ border-color: {ACCENT}; }}
-QComboBox {{ padding-right: 28px; }}
+QComboBox {{ padding-right: 28px; combobox-popup: 0; }}
 QComboBox::drop-down {{ border: none; width: 28px; }}
 QComboBox::down-arrow {{ image: url({{ICONS}}/chevron.svg); width: 12px; height: 12px; }}
-QComboBox QAbstractItemView {{ border: 1px solid {BORDER}; border-radius: 6px; padding: 4px;
-                               background: #fff; selection-background-color: #e5eff9;
+QComboBox > QFrame {{ border: none; background: transparent; }}
+QComboBox QAbstractItemView {{ border: none; padding: 4px;
+                               background: transparent; selection-background-color: #e5eff9;
                                selection-color: {TEXT}; outline: none; }}
 QCheckBox {{ spacing: 8px; }}
 QCheckBox::indicator {{ width: 16px; height: 16px; border: 1.5px solid #b8c1cf; border-radius: 4px;
@@ -136,9 +137,12 @@ QPushButton#bannerPrimary:hover {{ background: #e5eff9; }}
 QPushButton#bannerLink {{ background: transparent; border: none; color: #dbe9f7; padding: 6px 8px; }}
 QPushButton#bannerLink:hover {{ color: #ffffff; text-decoration: underline; }}
 QToolTip {{ background: #212121; color: #ffffff; border: none; padding: 6px 8px; border-radius: 6px; }}
-QMenu {{ background: #fff; border: 1px solid {BORDER}; border-radius: 8px; padding: 4px; }}
+QMenu {{ background: #fff; border: none; border-radius: 8px; padding: 4px; }}
 QMenu::item {{ padding: 6px 18px; border-radius: 5px; }}
 QMenu::item:selected {{ background: #e5eff9; color: {TEXT}; }}
+QMenu::indicator {{ width: 14px; height: 14px; }}
+QMenu::indicator:checked {{ image: url({{ICONS}}/menu-selected.svg); }}
+QMenu::indicator:unchecked {{ image: none; }}
 
 QTreeWidget#preview {{ border: none; background: transparent; }}
 QTreeWidget#preview::item {{ padding: 3px 0; }}
@@ -163,6 +167,8 @@ _CHEVRON = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d
             'fill="none" stroke="#6c6c6c" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>')
 _CHECK = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-6.5" '
           'fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>')
+_MENU_SELECTED = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14">'
+                  f'<circle cx="7" cy="7" r="3.5" fill="{ACCENT}"/></svg>')
 
 
 def _icon_dir() -> str:
@@ -170,10 +176,30 @@ def _icon_dir() -> str:
     d.mkdir(exist_ok=True)
     (d / "chevron.svg").write_text(_CHEVRON, encoding="utf-8")
     (d / "check.svg").write_text(_CHECK, encoding="utf-8")
+    (d / "menu-selected.svg").write_text(_MENU_SELECTED, encoding="utf-8")
     return d.as_posix()
 
 
 ASSETS = Path(__file__).resolve().parent / "assets"
+
+
+class _PopupStyle(QObject):
+    def eventFilter(self, widget: QObject, event: QEvent) -> bool:
+        kind = event.type()
+        if kind not in (QEvent.Type.Polish, QEvent.Type.Paint):
+            return False
+        is_combo_popup = (isinstance(widget, QFrame) and widget.isWindow()
+                          and isinstance(widget.parentWidget(), QComboBox))
+        if kind == QEvent.Type.Polish and (isinstance(widget, QMenu) or is_combo_popup):
+            widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        elif kind == QEvent.Type.Paint and is_combo_popup:
+            # Qt paints the item view separately from the popup frame.
+            with QPainter(widget) as painter:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(widget.palette().base())
+                painter.drawRoundedRect(QRectF(widget.rect()), 8, 8)
+        return False
 
 
 def load_font(app: QApplication) -> None:
@@ -189,6 +215,8 @@ def load_font(app: QApplication) -> None:
 
 def apply(app: QApplication) -> None:
     app.setStyle(QStyleFactory.create("Fusion"))
+    popup_style = _PopupStyle(app)
+    app.installEventFilter(popup_style)
     load_font(app)
     pal = QPalette()
     for role, color in ((QPalette.ColorRole.Window, BG), (QPalette.ColorRole.Base, "#ffffff"),

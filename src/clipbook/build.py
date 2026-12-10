@@ -355,7 +355,7 @@ def build_manual(lib: Library, machine: Machine, out_dir: Path, *, pdf: bool = T
         issues = compose(lib, machine, raw, log)
         log("Inhaltsverzeichnis und Seitenzahlen aktualisieren …")
         used = finalize(raw, out_docx, out_pdf, engine=engine, log=log)
-    if out_pdf and not out_pdf.exists():
+    if out_pdf and (used == "none" or not out_pdf.exists()):
         out_pdf = None
     log(f"Fertig: {out_docx.name}" + (f" + {out_pdf.name}" if out_pdf else "") + f" (Engine: {used})")
     return BuildResult(out_docx, out_pdf, used, issues)

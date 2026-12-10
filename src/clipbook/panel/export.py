@@ -1,7 +1,7 @@
 """Panel manual: one offline folder per machine for the HMI panel (index.html + data.js + img/).
 
 The pages are made for the 10" Unified Comfort Panel (1280 × 800, touch) and open via file://.
-Jump addresses for the HMI: index.html?lang=de#/fault/12, #/component/<module id>, #/.
+Jump addresses for the HMI: index.html?lang=de#/, #/component/<module id>.
 See docs/Panel-HTML.md.
 """
 
@@ -110,10 +110,8 @@ def paginate(blocks: list[Block], kind: str, title: str) -> list[dict]:
 # ---------------------------------------------------------------- export
 
 MARKER_TARGET = {
-    "ABSCHNITT_STOERUNGEN": ("faults", "#/component/{id}/faults"),
     "ABSCHNITT_WARTUNG": ("maintenance", "#/maintenance"),
     "ABSCHNITT_ERSATZTEILE": ("spare_parts", "#/parts"),
-    "GESAMT_FEHLERCODES": ("faults", "#/faults"),
     "GESAMT_WARTUNGSPLAN": ("maintenance", "#/maintenance"),
     "GESAMT_ERSATZTEILE": ("spare_parts", "#/parts"),
 }
@@ -232,19 +230,12 @@ def build_panel(lib: Library, machine: Machine, out_dir: Path, log: Log = print)
         "name": machine.name,
         "created": _dt.datetime.now().strftime("%d.%m.%Y %H:%M"),
         "languages": langs,
-        "labels": {lang: {k: lib.label(k, lang) for k in ("maintenance", "spare_parts", "faults", "interval",
-                                                          "task", "parts", "part_no", "description", "cause",
-                                                          "remedy", "module")} for lang in langs},
+        "labels": {lang: {k: lib.label(k, lang) for k in ("maintenance", "spare_parts", "interval",
+                                                          "task", "parts", "part_no", "description", "module")} for lang in langs},
         "components": components,
-        "faults": [], "maintenance": [], "spare_parts": [],
+        "maintenance": [], "spare_parts": [],
     }
-    codes: dict[str, list[str]] = {}
     for m in modules:
-        for x in m.entries("faults"):
-            data["faults"].append({"code": str(x.get("code", "")).strip(), "component": m.id,
-                                   **({"draft": True} if is_draft(x) else {}),
-                                   **{k: texts(x.get(k)) for k in ("message", "cause", "remedy")}})
-            codes.setdefault(str(x.get("code")), []).append(m.label())
         for x in m.entries("maintenance"):
             data["maintenance"].append({"interval_days": x.get("interval_days") or 0, "component": m.id,
                                         **({"draft": True} if is_draft(x) else {}),
@@ -253,11 +244,6 @@ def build_panel(lib: Library, machine: Machine, out_dir: Path, log: Log = print)
             data["spare_parts"].append({"part_no": str(x.get("part_no", "")), "component": m.id,
                                         **({"draft": True} if is_draft(x) else {}),
                                         **{k: texts(x.get(k)) for k in ("description", "interval")}})
-    for code, mods in codes.items():
-        if len(mods) > 1:
-            issues.append(Issue("warning", f"Störung {code} kommt mehrfach vor ({', '.join(mods)}): "
-                                           f"das Panel kann nur eine davon anspringen"))
-
     (folder / "data.js").write_text("window.MANUAL = " + json.dumps(data, ensure_ascii=False, indent=1) + ";\n",
                                     encoding="utf-8")
     size = sum(f.stat().st_size for f in folder.rglob("*") if f.is_file())

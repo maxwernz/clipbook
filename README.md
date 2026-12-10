@@ -45,7 +45,8 @@ For TOC/page numbers and the PDF, one of these must be installed:
 **Panel-HTML erstellen** (next to "PDF erstellen") writes `<machine>_Panel/`: an offline HTML manual for the 10" Siemens
 Unified Comfort Panel, all languages in one folder. Each module becomes a tile, its Word chapters become
 pages split at the headings and, on the panel, into screens that fit without scrolling (text left,
-picture right), and faults, maintenance and spare parts come from the tables.
+picture right). Maintenance and spare parts come from the tables. The panel is a manual viewer,
+without fault-number lookup, failure lists or alarm integration.
 Pictures with text boxes and arrows from Word are rebuilt as one scalable figure (tap to enlarge).
 A slot gets `panel: false` in `library.yaml` to leave it out (e.g. the CE declaration).
 Details and the HMI jump addresses: [docs/Panel-HTML.md](docs/Panel-HTML.md). Code: `panel/`.

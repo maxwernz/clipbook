@@ -40,14 +40,14 @@ a{color:#165c50}footer{border-top:1px solid #ddd;margin-top:30px;padding-top:16p
 <p><b>Immer den gesamten Ordner <code>&lt;Maschine&gt;_Panel</code> weitergeben.</b> Neben <code>index.html</code> gehören <code>app.js</code>, <code>style.css</code>, <code>data.js</code> und <code>img/</code> dazu. Ein erneuter Export ersetzt den bisherigen Panel-Ordner dieser Maschine; eigene Änderungen vorher separat sichern.</p>
 <h2>5 · Auf dem Siemens-Panel testen</h2>
 <p>Den gesamten Panel-Ordner auf den Testspeicher kopieren. Im WinCC Unified Web Control <code>file:///…/index.html?lang=de#/</code> öffnen; <code>…</code> durch den tatsächlichen Speicherpfad auf dem Panel ersetzen. Die genaue Speicheradresse und das Verhalten hängen von TIA-, Firmware- und Panel-Version ab und müssen am Gerät geprüft werden.</p>
-<p>Direkter Störungsaufruf: <code>index.html?lang=de#/fault/&lt;Code&gt;</code>. Dafür einen tatsächlich vorhandenen Code aus der Störungsliste einsetzen. Alarmnummern aus SPS/HMI müssen mit den Codes der Bibliothek übereinstimmen. Lokaler Browser-Test allein bestätigt die Funktion im Web Control noch nicht.</p>
+<p>Die Panel-Anleitung öffnet mit <code>index.html?lang=de#/</code>. Sie zeigt die Kapitel der Anleitung, Wartung und Ersatzteile, ohne Störungssuche oder Alarmverknüpfung. Die Navigation muss zusätzlich im Web Control auf dem Zielpanel getestet werden.</p>
 <h2>6 · Was wir beim Test prüfen möchten</h2>
 <ul>
 <li>Installation und Auswahl der Bibliothek ohne Unterstützung möglich?</li>
 <li>Beispielmaschine sichtbar, Bausteine hinzufügbar und umsortierbar?</li>
 <li>Panel-Export vollständig; Bilder, Beschriftungen und Sprachen richtig?</li>
 <li>Auf dem echten Panel: Schrift und Schaltflächen gut bedienbar, Weiter/Zurück und Bildvergrößerung nutzbar?</li>
-<li>Direkter Störungsaufruf und erneuter Aufruf derselben Störung nach dem Weiterblättern erfolgreich?</li>
+<li>Startseite, Kapitelauswahl und Zurück-/Weiter-Navigation auf dem Panel erfolgreich?</li>
 </ul>
 <div class="note"><b>Inhaltlicher Teststand:</b> Automatisch zugeordnete Wartungs-, Ersatzteil- und Störungszeilen sind als „Entwurf“ markiert. In der mitgelieferten Bibliothek sind noch 68 Zeilen fachlich zu prüfen. Nur nach tatsächlicher Prüfung „Als geprüft markieren“ verwenden. Dieses Paket dient dem Funktionstest und ist keine freigegebene Betriebsanleitung.</div>
 <h2>Bei Problemen</h2>

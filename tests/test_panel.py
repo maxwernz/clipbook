@@ -143,12 +143,12 @@ def test_build_panel(lib, tmp_path):
     assert data["machine"] == "SKT X"
     clip = next(c for c in data["components"] if c["id"] == "clipper")
     titles = [p["title"] for p in clip["pages"]["de"]]
-    assert titles == ["Clipper X", "Draht wechseln", "Grundstellung"]
+    assert titles == ["Clipper X", "Draht wechseln"]  # fault-only chapter is omitted
     assert "SKT X" in clip["pages"]["de"][0]["html"]                       # placeholder replaced
-    assert 'data-go="#/component/clipper/faults"' in clip["pages"]["de"][2]["html"]  # marker -> link
+    assert "ABSCHNITT_STOERUNGEN" not in str(clip["pages"])
     assert clip["fallback"]["en"] == "de"                                  # no English text yet
-    assert data["faults"] == [{"code": "12", "component": "clipper", "message": {"de": "Draht leer", "en": "Wire empty"},
-                               "cause": {"de": "Spule leer"}, "remedy": {"de": "Spule wechseln"}}]
+    assert "faults" not in data
+    assert "Draht leer" not in (folder / "data.js").read_text("utf-8")
     assert data["maintenance"][0]["component"] == "clipper"
     assert len(list((folder / "img").iterdir())) == 1
 

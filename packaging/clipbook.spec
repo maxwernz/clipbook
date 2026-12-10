@@ -25,7 +25,7 @@ a = Analysis([str(ROOT / "packaging" / "launch.py")], pathex=[str(ROOT / "src")]
              hiddenimports=hidden,
              excludes=["tkinter", "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.Qt3DCore",
                        "PySide6.QtQuick", "PySide6.QtQml", "PySide6.QtMultimedia", "PySide6.QtCharts",
-                       "PySide6.QtDataVisualization", "PySide6.QtPdf", "PySide6.QtWebSockets"])
+                       "PySide6.QtDataVisualization", "PySide6.QtWebSockets"])
 pyz = PYZ(a.pure)
 version_file = str(ROOT / "build" / "version_info.txt") if sys.platform == "win32" else None
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name=APP_NAME, console=False, upx=False,

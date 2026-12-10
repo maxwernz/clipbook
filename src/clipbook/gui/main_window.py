@@ -40,6 +40,7 @@ from .import_dialog import ImportDialog
 from .update_ui import UpdateBanner, UpdateManager, describe
 from .. import __version__, updater
 from .module_dialog import ModuleDialog
+from .pdf_preview import PdfPreview
 from .style import ACCENT, ASSETS, ERROR, MUTED, OK, WARN
 
 LANG_LABELS = {"de": "Deutsch", "en": "English", "it": "Italiano", "fr": "Français", "es": "Español"}
@@ -117,27 +118,24 @@ class ElidedLabel(QLabel):
 class LogoLabel(QLabel):
     """Profil-Clip logo, scaled sharply to the available width."""
 
-    def __init__(self, max_width: int = 230):
+    def __init__(self):
         super().__init__()
         self._src = QPixmap(str(ASSETS / "logo.png"))
-        self._max = max_width
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.setToolTip("Profi L-Clip GmbH · Verpackungstechnik")
-        self._apply(max_width)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self._apply(self.width())
 
     def _apply(self, width: int) -> None:
-        if self._src.isNull():
+        if self._src.isNull() or width <= 0:
             return
-        w = max(60, min(width, self._max))
         dpr = self.devicePixelRatioF() or 1.0
-        pm = self._src.scaledToWidth(int(w * dpr), Qt.TransformationMode.SmoothTransformation)
+        pm = self._src.scaledToWidth(round(width * dpr), Qt.TransformationMode.SmoothTransformation)
         pm.setDevicePixelRatio(dpr)
         self.setPixmap(pm)
-        self.setFixedHeight(int(pm.height() / dpr))
+        self.setFixedHeight(round(pm.height() / dpr))
 
 
 def icon_label(name: str, color: str, size: int = 18) -> QLabel:
@@ -382,23 +380,24 @@ class MachinesPanel(QFrame):
         lay.setContentsMargins(12, 18, 12, 12)
         lay.setSpacing(6)
         lay.addWidget(LogoLabel())
-        app_row = QHBoxLayout()
-        app_row.setContentsMargins(4, 2, 0, 0)
-        app_icon = QLabel()
-        app_icon.setPixmap(QPixmap(str(ASSETS / "app_icon.png")).scaled(
-            40, 40, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
-        app_icon.setFixedSize(20, 20)
-        app_icon.setScaledContents(True)
-        app_row.addWidget(app_icon)
-        app_row.addWidget(ElidedLabel("Clipbook", "appName"), 1)
-        lay.addLayout(app_row)
         lay.addSpacing(14)
         head = QHBoxLayout()
         head.addWidget(label("MASCHINEN", "panelCaption"), 1)
+        self.sort_order = "name_asc"
+        self.language_filter: str | None = None
+        self.filter_languages: list[str] = []
+        self.filter_button = icon_button("sliders", "Maschinen sortieren und filtern")
+        self.filter_button.setAccessibleName("Maschinen sortieren und filtern")
+        self.filter_menu = QMenu(self.filter_button)
+        self.filter_menu.aboutToShow.connect(self._populate_filter_menu)
+        self.filter_button.setMenu(self.filter_menu)
+        self.filter_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        head.addWidget(self.filter_button)
         head.addWidget(icon_button("plus", "Neue Maschine anlegen", self.new_machine, ACCENT))
         lay.addLayout(head)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Maschine suchen …")
+        self.search.setClearButtonEnabled(True)
         self.search.addAction(icon("search", "#8a93a3"), QLineEdit.ActionPosition.LeadingPosition)
         self.search.textChanged.connect(lambda: self.refresh())
         lay.addWidget(self.search)
@@ -418,23 +417,63 @@ class MachinesPanel(QFrame):
         if current is None and self.win.workspace.machine is not None:
             current = self.win.workspace.machine.path
         clear_layout(self.list)
-        flt = self.search.text().strip().lower()
+        query = self.search.text().strip().casefold()
         machines = []
         for p in self.win.lib.machines():
             try:
                 machines.append(Machine.load(p))
             except Exception:
                 continue
-        machines.sort(key=lambda m: m.name.lower())
-        for m in machines:
-            if flt and flt not in (m.name + " " + " ".join(m.variables.values())).lower():
-                continue
+        self.filter_languages = list(dict.fromkeys(self.win.lib.languages + [m.language for m in machines]))
+        if self.language_filter not in self.filter_languages:
+            self.language_filter = None
+        language = self.language_filter
+        self.filter_button.setIcon(icon("sliders", ACCENT if language is not None else "#3b4456"))
+
+        order = self.sort_order
+        matches = [m for m in machines
+                   if (language is None or m.language == language)
+                   and query in " ".join((m.name, *m.variables.values())).casefold()]
+        matches.sort(key=lambda m: m.name.casefold(), reverse=order == "name_desc")
+        if order == "last_built":
+            matches.sort(key=lambda m: m.last_built, reverse=True)
+        for m in matches:
             it = MachineItem(m, current is not None and m.path == current, self._menu)
             it.clicked.connect(lambda m=m: self.selected.emit(m))
             self.list.addWidget(it)
         if not machines:
             self.list.addWidget(label("Noch keine Maschine.\nMit + eine neue anlegen.", "hint", wrap=True))
+        elif not matches:
+            self.list.addWidget(label("Keine passenden Maschinen.", "hint", wrap=True))
         self.list.addStretch()
+
+    def _populate_filter_menu(self) -> None:
+        menu = self.filter_menu
+        menu.clear()
+        menu.addSection("Sortieren")
+        for order, title in (("name_asc", "Name (A–Z)"), ("name_desc", "Name (Z–A)"),
+                             ("last_built", "Zuletzt erstellt")):
+            action = menu.addAction(title)
+            action.setCheckable(True)
+            action.setChecked(order == self.sort_order)
+            action.triggered.connect(lambda checked, order=order: self._set_sort_order(order))
+        menu.addSeparator()
+        menu.addSection("Sprache")
+        languages = [(None, "Alle Sprachen")]
+        languages.extend((code, LANG_LABELS.get(code, code.upper())) for code in self.filter_languages)
+        for code, title in languages:
+            action = menu.addAction(title)
+            action.setCheckable(True)
+            action.setChecked(code == self.language_filter)
+            action.triggered.connect(lambda checked, code=code: self._set_language_filter(code))
+
+    def _set_sort_order(self, order: str) -> None:
+        self.sort_order = order
+        self.refresh()
+
+    def _set_language_filter(self, code: str | None) -> None:
+        self.language_filter = code
+        self.refresh()
 
     def _menu(self, machine: Machine) -> QMenu:
         menu = QMenu(self)
@@ -936,11 +975,14 @@ class ManualPanel(QFrame):
         self.status.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(self.status)
         res = QHBoxLayout()
-        self.open_pdf = text_button("PDF öffnen", "pdf", None, lambda: ws.open_result("pdf"), ERROR)
+        self.open_pdf = text_button("PDF-Vorschau", "pdf", "primary", ws.preview_pdf, "#ffffff")
         self.open_doc = text_button("Word", "word", None, lambda: ws.open_result("docx"), ACCENT)
+        self.open_doc.setToolTip("In Word öffnen")
         self.open_html = text_button("Im Browser", "globe", None, lambda: ws.open_result("html"), ACCENT)
-        self.open_dir = text_button("Ordner", "folder", None, lambda: ws.open_result("dir"))
-        self.log_btn = text_button("Protokoll", "info", "flat", self._toggle_log)
+        self.open_dir = icon_button("folder", "Ausgabeordner öffnen", lambda: ws.open_result("dir"))
+        self.open_dir.setAccessibleName("Ausgabeordner öffnen")
+        self.log_btn = icon_button("info", "Protokoll ein- oder ausblenden", self._toggle_log)
+        self.log_btn.setAccessibleName("Protokoll ein- oder ausblenden")
         for b in (self.open_pdf, self.open_doc, self.open_html, self.open_dir, self.log_btn):
             b.hide()
             res.addWidget(b)
@@ -988,7 +1030,7 @@ class Workspace(QWidget):
         self.thread: QThread | None = None
         self.last_result = None
         self.drag = DragController(self)
-        self.save_timer = QTimer(self, singleShot=True, interval=400, timeout=self.save)
+        self.save_timer = QTimer(self, singleShot=True, interval=400, timeout=self._autosave)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 14, 18, 16)
@@ -1088,6 +1130,10 @@ class Workspace(QWidget):
     def save(self) -> None:
         if self.machine is not None and self.machine.path is not None:
             self.machine.save()
+
+    def _autosave(self) -> None:
+        self.save()
+        self.win.machines.refresh()
 
     def _changed(self) -> None:
         self.save_timer.start()
@@ -1269,7 +1315,6 @@ class Workspace(QWidget):
         if self.machine is not None:
             self.machine.name = text.strip() or "Unbenannt"
             self._changed()
-            QTimer.singleShot(500, lambda: self.win.machines.refresh())
 
     # ---------------------------------------------------------------- build
     def build(self) -> None:
@@ -1290,6 +1335,7 @@ class Workspace(QWidget):
         settings = self.win.settings
         out_dir = Path(settings.value("output_dir", str(Path.home() / "Documents" / "Anleitungen"))).expanduser()
         mp = self.manual
+        self.last_result = None
         mp.log.clear()
         for b in (mp.open_pdf, mp.open_doc, mp.open_html, mp.open_dir):
             b.hide()
@@ -1355,11 +1401,24 @@ class Workspace(QWidget):
         self.manual.open_doc.show()
         self.manual.open_dir.show()
         self.win.machines.refresh()
+        if res.pdf is not None:
+            self.preview_pdf()
 
     def _failed(self, msg: str) -> None:
         self._finish()
         self.manual.status.setText(f"<span style='color:{ERROR}'>Fehler:</span> {msg}")
         self.manual.log.show()
+
+    def preview_pdf(self) -> None:
+        path = getattr(self.last_result, "pdf", None)
+        if path is None:
+            return
+        preview = PdfPreview(path, self.win)
+        if not preview.ready:
+            preview.deleteLater()
+            QMessageBox.warning(self, "PDF-Vorschau", f"Die PDF-Datei konnte nicht angezeigt werden.\n\n{path}")
+            return
+        preview.open()
 
     def open_result(self, what: str) -> None:
         r = self.last_result
@@ -1367,7 +1426,7 @@ class Workspace(QWidget):
             if hasattr(r, "folder"):
                 open_path(r.folder / "index.html" if what == "html" else r.folder)
             else:
-                open_path(r.pdf if what == "pdf" else r.docx if what == "docx" else r.docx.parent)
+                open_path(r.docx if what == "docx" else r.docx.parent)
 
 
 # ---------------------------------------------------------------- settings
