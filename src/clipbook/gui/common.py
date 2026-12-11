@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QSettings, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QApplication, QStyle
+from PySide6.QtWidgets import QApplication, QMessageBox, QStyle
 
 MODULE_MIME = "application/x-clipbook-module"
 
@@ -38,6 +38,16 @@ def lang_name(code: str) -> str:
 
 def open_path(path: Path) -> None:
     QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+
+def open_module_in_word(path: Path, parent) -> None:
+    from ..module_revision import ModuleRevision
+
+    try:
+        ModuleRevision(path).capture()
+    except Exception as error:
+        QMessageBox.warning(parent, "In Word öffnen", f"Die aktuelle Fassung konnte nicht gesichert werden.\n\n{error}")
+    open_path(path)
 
 
 def std_icon(name: str):

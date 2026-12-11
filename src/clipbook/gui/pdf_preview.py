@@ -5,8 +5,10 @@ from pathlib import Path
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtPdfWidgets import QPdfView
-from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QLabel, QPushButton,
+from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QPushButton,
                                QSpinBox, QVBoxLayout, QWidget)
+
+from .style import Dropdown
 
 
 class PdfPreview(QDialog):
@@ -42,7 +44,7 @@ class PdfPreview(QDialog):
         page.valueChanged.connect(jump_to_page)
         navigator.currentPageChanged.connect(lambda index: page.setValue(index + 1))
 
-        zoom = QComboBox()
+        zoom = Dropdown()
         zoom.setAccessibleName("Zoom")
         zoom.addItem("Seitenbreite", QPdfView.ZoomMode.FitToWidth)
         zoom.addItem("Ganze Seite", QPdfView.ZoomMode.FitInView)

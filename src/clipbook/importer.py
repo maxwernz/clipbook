@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import datetime as _dt
-import shutil
+from io import BytesIO
 from pathlib import Path
 
 from docx import Document
 
 from .library import Library, Module
+from .module_revision import ModuleRevision
 from .normalize import NormalizeReport, normalize_document
 
 
@@ -46,15 +47,21 @@ def import_file(lib: Library, src: Path, module: Module, lang: str, note: str = 
     archive = module.path / "archive"
     archive.mkdir(exist_ok=True)
     stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    replacing = target.exists()
-    if replacing:
-        shutil.copyfile(target, archive / f"v{module.version}_{lang}_{stamp}.docx")
-        module.version += 1
-    shutil.copyfile(src, archive / f"original_v{module.version}_{lang}_{stamp}.docx")
-    doc.save(str(target))
-    module.add_history(note or (f"{lang}.docx aktualisiert" if replacing else f"{lang}.docx hinzugefügt"),
-                       language=lang)
-    module.save_meta()
+    original = src.read_bytes()
+    if target.exists():
+        output = BytesIO()
+        doc.save(output)
+        ModuleRevision(target).save(output.getvalue(), note or f"{lang}.docx aktualisiert")
+    else:
+        doc.save(str(target))
+        module.add_history(note or f"{lang}.docx hinzugefügt", language=lang)
+        module.save_meta()
+        ModuleRevision(target).capture()
+    saved = Module.load(module.path)
+    module.version = saved.version
+    module.history = saved.history
+    module.word_revisions = saved.word_revisions
+    (archive / f"original_v{module.version}_{lang}_{stamp}.docx").write_bytes(original)
     return rep
 
 

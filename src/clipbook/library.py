@@ -101,6 +101,8 @@ class Module:
     data: dict = field(default_factory=dict)
     component: dict = field(default_factory=dict)   # short name for overview tables
 
+    word_revisions: dict[str, str] = field(default_factory=dict)
+
     # -- files
     def docx_path(self, lang: str) -> Path:
         return self.path / f"{lang}.docx"
@@ -150,6 +152,7 @@ class Module:
             history=list(meta.get("history") or []),
             data={k: data.get(k) or [] for k in DATA_SECTIONS},
             component=meta.get("component") or {},
+            word_revisions=dict(meta.get("word_revisions") or {}),
         )
 
     def save_meta(self) -> None:
@@ -165,6 +168,7 @@ class Module:
             "conflicts": self.conflicts,
             "requires": self.requires,
             "history": self.history,
+            **({"word_revisions": self.word_revisions} if self.word_revisions else {}),
         })
 
     def save_data(self) -> None:

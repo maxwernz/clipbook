@@ -118,7 +118,9 @@ def choose_library(parent=None) -> Library | None:
 
 def run(library: Path | None = None) -> int:
     from .. import logsetup
+    from .module_editor import prepare_word_editor
     logsetup.setup()
+    prepare_word_editor()
     app = QApplication.instance() or QApplication(sys.argv)
     logsetup.install_qt_handlers()
     app.setApplicationName("Clipbook")

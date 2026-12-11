@@ -53,6 +53,7 @@ PATHS = {
     "sort": '<path d="M8 4v16M4 8l4-4 4 4M16 20V4M12 16l4 4 4-4"/>',
     "undo": '<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
     "chevron-right": '<path d="M9 6l6 6-6 6"/>',
+    "chevron-left": '<path d="M15 6l-6 6 6 6"/>',
     "chevron-down": '<path d="M6 9l6 6 6-6"/>',
     "external": '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
     "dots": ''.join(f'<circle cx="{x}" cy="12" r="1.5" fill="{{c}}" stroke="none"/>' for x in (5, 12, 19)),

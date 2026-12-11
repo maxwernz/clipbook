@@ -4,14 +4,15 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QGridLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QDialog, QGridLayout,
                                QFormLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
                                QLineEdit, QListWidget, QMessageBox, QPlainTextEdit, QPushButton,
                                QStyledItemDelegate, QTableWidget, QTableWidgetItem, QTabWidget,
                                QVBoxLayout, QWidget)
 
 from ..library import DATA_SECTIONS, DRAFT_KEY, Library, Module, is_draft, tr
-from .common import lang_name, open_path
+from .common import lang_name, open_module_in_word, open_path
+from .style import Dropdown
 
 # (key, header, translated?, numeric?)
 COLUMNS = {
@@ -272,7 +273,7 @@ class ModuleDialog(QDialog):
         top.addLayout(col, 1)
         top.addSpacing(16)
         top.addWidget(QLabel("Sprache:"))
-        self.lang_box = QComboBox()
+        self.lang_box = Dropdown()
         for code in lib.languages:
             self.lang_box.addItem(lang_name(code), code)
         self.lang_box.setCurrentIndex(max(0, lib.languages.index(lang) if lang in lib.languages else 0))
@@ -314,11 +315,11 @@ class ModuleDialog(QDialog):
         self.title_edit = QLineEdit()
         self.component_edit = QLineEdit()
         self.component_edit.setPlaceholderText("leer = Titel; Name in den Übersichtstabellen")
-        self.slot_box = QComboBox()
+        self.slot_box = Dropdown()
         for s in self.lib.slots:
             self.slot_box.addItem(s.label("de"), s.id)
         self.slot_box.setCurrentIndex(max(0, self.slot_box.findData(m.slot)))
-        self.kind_box = QComboBox()
+        self.kind_box = Dropdown()
         self.kind_box.addItem("Ein Kapitel (Baugruppe)", "component")
         self.kind_box.addItem("Mehrere Kapitel (z. B. Allgemeines)", "chapters")
         self.kind_box.setCurrentIndex(max(0, self.kind_box.findData(m.kind)))
@@ -343,7 +344,7 @@ class ModuleDialog(QDialog):
             if p.exists():
                 b = QPushButton("In Word öffnen")
                 b.setObjectName("link")
-                b.clicked.connect(lambda _=False, p=p: open_path(p))
+                b.clicked.connect(lambda _=False, p=p: open_module_in_word(p, self))
                 fl.addWidget(b, r, 1, Qt.AlignmentFlag.AlignLeft)
             else:
                 miss = QLabel("noch nicht vorhanden – über „Word-Datei hinzufügen“ ergänzen")
@@ -426,6 +427,10 @@ class ModuleDialog(QDialog):
             if entries != m.entries(section):
                 changed_data = True
             m.data[section] = entries
+        saved_module = Module.load(m.path)
+        m.version = saved_module.version
+        m.history = saved_module.history
+        m.word_revisions = saved_module.word_revisions
         if changed_data:
             m.add_history("; ".join(self.checked_notes) if self.checked_notes else "Tabellen bearbeitet")
         m.save_meta()

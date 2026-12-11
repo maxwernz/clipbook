@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Baustein bearbeiten</title>
+  <style>
+    html, body { height: 100%; margin: 0; }
+    body { display: flex; flex-direction: column; background: #e9edf3; }
+    #toolbar { flex: 0 0 auto; background: white; }
+    #editor { flex: 1 1 0; min-height: 0; overflow: auto; }
+  </style>
+</head>
+<body>
+  <div id="toolbar"></div>
+  <div id="editor"></div>
+  <script type="module" src="/editor.js"></script>
+</body>
+</html>

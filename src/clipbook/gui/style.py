@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QPainter, QPalette
-from PySide6.QtWidgets import QApplication, QComboBox, QFrame, QMenu, QStyleFactory
+from PySide6.QtWidgets import QApplication, QComboBox, QMenu, QStyleFactory
 
 ACCENT = "#0160b2"
 ACCENT_HOVER = "#014d8e"
@@ -183,16 +183,15 @@ def _icon_dir() -> str:
 ASSETS = Path(__file__).resolve().parent / "assets"
 
 
-class _PopupStyle(QObject):
+class PopupMenu(QMenu):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
+
+class _ComboPopupPainter(QObject):
     def eventFilter(self, widget: QObject, event: QEvent) -> bool:
-        kind = event.type()
-        if kind not in (QEvent.Type.Polish, QEvent.Type.Paint):
-            return False
-        is_combo_popup = (isinstance(widget, QFrame) and widget.isWindow()
-                          and isinstance(widget.parentWidget(), QComboBox))
-        if kind == QEvent.Type.Polish and (isinstance(widget, QMenu) or is_combo_popup):
-            widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        elif kind == QEvent.Type.Paint and is_combo_popup:
+        if event.type() == QEvent.Type.Paint:
             # Qt paints the item view separately from the popup frame.
             with QPainter(widget) as painter:
                 painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -200,6 +199,16 @@ class _PopupStyle(QObject):
                 painter.setBrush(widget.palette().base())
                 painter.drawRoundedRect(QRectF(widget.rect()), 8, 8)
         return False
+
+
+class Dropdown(QComboBox):
+    def showPopup(self) -> None:
+        popup = self.view().window()
+        if not popup.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground):
+            popup.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            painter = _ComboPopupPainter(popup)
+            popup.installEventFilter(painter)
+        super().showPopup()
 
 
 def load_font(app: QApplication) -> None:
@@ -215,8 +224,6 @@ def load_font(app: QApplication) -> None:
 
 def apply(app: QApplication) -> None:
     app.setStyle(QStyleFactory.create("Fusion"))
-    popup_style = _PopupStyle(app)
-    app.installEventFilter(popup_style)
     load_font(app)
     pal = QPalette()
     for role, color in ((QPalette.ColorRole.Window, BG), (QPalette.ColorRole.Base, "#ffffff"),

@@ -21,3 +21,6 @@ library/
 *.doc
 *.pdf
 release/
+
+# Offline Word editor build dependencies
+/word-editor/node_modules/

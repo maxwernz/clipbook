@@ -8,13 +8,13 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import (QButtonGroup, QComboBox, QDialog, QFileDialog, QFormLayout, QFrame,
+from PySide6.QtWidgets import (QButtonGroup, QDialog, QFileDialog, QFormLayout, QFrame,
                                QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
                                QScrollArea, QVBoxLayout, QWidget)
 
 from ..importer import check, import_file, is_word_file, machines_using
 from ..library import Library, slugify
-from .style import ERROR, MUTED, OK, WARN
+from .style import Dropdown, ERROR, MUTED, OK, WARN
 
 LANG_LABELS = {"de": "Deutsch", "en": "English", "it": "Italiano", "fr": "Français", "es": "Español"}
 MULTI_CHAPTER_SLOTS = {"general", "service"}
@@ -149,7 +149,7 @@ class ImportDialog(QDialog):
         upd = QWidget()
         fu = QFormLayout(upd)
         fu.setContentsMargins(0, 6, 0, 0)
-        self.module_box = QComboBox()
+        self.module_box = Dropdown()
         for slot in lib.slots:
             for m in sorted(lib.modules_in_slot(slot.id), key=lambda m: m.label()):
                 self.module_box.addItem(f"{m.label()}   ·   {slot.label('de')}", m.id)
@@ -159,7 +159,7 @@ class ImportDialog(QDialog):
         fn.setContentsMargins(0, 6, 0, 0)
         self.title_edit = QLineEdit()
         self.title_edit.setPlaceholderText("z. B. „Clipper DCX7“")
-        self.slot_box = QComboBox()
+        self.slot_box = Dropdown()
         for s in lib.slots:
             self.slot_box.addItem(s.label("de"), s.id)
         fn.addRow(_field_label("Name"), self.title_edit)
@@ -170,7 +170,7 @@ class ImportDialog(QDialog):
 
         lang_row = QFormLayout()
         lang_row.setContentsMargins(0, 0, 0, 0)
-        self.lang_box = QComboBox()
+        self.lang_box = Dropdown()
         for code in lib.languages:
             self.lang_box.addItem(LANG_LABELS.get(code, code), code)
         lang_row.addRow(_field_label("Sprache"), self.lang_box)

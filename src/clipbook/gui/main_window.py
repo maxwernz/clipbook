@@ -17,31 +17,35 @@ back (or ×) to remove them. Changes are saved automatically; Ctrl+Z undoes.
 from __future__ import annotations
 
 import datetime as _dt
+import logging
 import traceback
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QPoint, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence, QPixmap
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QDialog, QDialogButtonBox,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QDialogButtonBox,
                                QCheckBox, QFileDialog, QFormLayout, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout,
-                               QInputDialog, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox,
+                               QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox,
                                QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
-                               QSplitter,
+                               QSplitter, QStackedWidget,
                                QToolButton, QVBoxLayout, QWidget)
 
 from ..build import BuildError, build_manual
 from ..engines import available_engines
 from ..library import Library, Machine, Module, slugify
+from ..module_revision import ModuleRevision
 from ..outline import Entry, outline
-from .common import app_settings, open_path
+from .common import app_settings, open_module_in_word, open_path
 from .flow import FlowLayout
 from .icons import icon, pixmap, slot_style
 from .import_dialog import ImportDialog
 from .update_ui import UpdateBanner, UpdateManager, describe
 from .. import __version__, updater
 from .module_dialog import ModuleDialog
+from .module_editor import ModuleEditor
 from .pdf_preview import PdfPreview
-from .style import ACCENT, ASSETS, ERROR, MUTED, OK, WARN
+from .revision_dialog import RevisionDialog
+from .style import ACCENT, ASSETS, ERROR, MUTED, OK, WARN, Dropdown, PopupMenu
 
 LANG_LABELS = {"de": "Deutsch", "en": "English", "it": "Italiano", "fr": "Français", "es": "Español"}
 MAIN_VARIABLES = [("Maschinentyp", "Maschinentyp"), ("Kunde", "Kunde"),
@@ -152,7 +156,7 @@ def draft_marker(module: Module, size: int = 14) -> QLabel | None:
         return None
     w = icon_label("alert", WARN, size)
     w.setToolTip(f"Entwurf: {n} Tabellenzeilen (Wartung/Ersatzteile/Störungen) sind automatisch zugeordnet "
-                 "und nicht geprüft. Baustein bearbeiten zeigt die Details.")
+                 "und nicht geprüft. Die Tabellenbearbeitung zeigt die Details.")
     return w
 
 
@@ -388,7 +392,7 @@ class MachinesPanel(QFrame):
         self.filter_languages: list[str] = []
         self.filter_button = icon_button("sliders", "Maschinen sortieren und filtern")
         self.filter_button.setAccessibleName("Maschinen sortieren und filtern")
-        self.filter_menu = QMenu(self.filter_button)
+        self.filter_menu = PopupMenu(self.filter_button)
         self.filter_menu.aboutToShow.connect(self._populate_filter_menu)
         self.filter_button.setMenu(self.filter_menu)
         self.filter_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -475,8 +479,8 @@ class MachinesPanel(QFrame):
         self.language_filter = code
         self.refresh()
 
-    def _menu(self, machine: Machine) -> QMenu:
-        menu = QMenu(self)
+    def _menu(self, machine: Machine) -> PopupMenu:
+        menu = PopupMenu(self)
         menu.addAction(icon("edit"), "Umbenennen …", lambda: self.rename(machine))
         menu.addAction(icon("copy"), "Duplizieren …", lambda: self.duplicate(machine))
         menu.addSeparator()
@@ -683,8 +687,8 @@ class LibraryPanel(QFrame):
             self.sections.addWidget(box)
         self.sections.addStretch()
 
-    def module_menu(self, module: Module, parent: QWidget) -> QMenu:
-        menu = QMenu(parent)
+    def module_menu(self, module: Module, parent: QWidget) -> PopupMenu:
+        menu = PopupMenu(parent)
         in_manual = self.ws.machine is not None and module.id in self.ws.machine.modules
         if in_manual:
             menu.addAction(icon("x"), "Aus der Anleitung entfernen",
@@ -693,13 +697,17 @@ class LibraryPanel(QFrame):
             menu.addAction(icon("plus", ACCENT), "Zur Anleitung hinzufügen",
                            lambda: self.ws.add_module(module.id))
         menu.addSeparator()
-        menu.addAction(icon("table"), "Bearbeiten (Wartung, Ersatzteile, Störungen) …",
+        menu.addAction(icon("edit"), "Baustein bearbeiten …", lambda: self.ws.open_module_editor(module.id))
+        menu.addAction(icon("table"), "Wartung, Ersatzteile, Störungen bearbeiten …",
                        lambda: self.edit(module.id))
         lang = self.ws.lang
         have = module.languages()
         if have:
             p = module.docx_path(lang) if lang in have else module.docx_path(have[0])
-            menu.addAction(icon("word"), f"In Word öffnen ({p.stem.upper()})", lambda: open_path(p))
+            menu.addAction(icon("word"), f"In Word öffnen ({p.stem.upper()})", lambda: open_module_in_word(p, parent))
+        if have or module.word_revisions:
+            menu.addAction(icon("undo"), "Versionsverlauf …",
+                           lambda: self.ws.show_revision_history(module.id, lang))
         menu.addAction(icon("upload"), "Neue Fassung / Übersetzung hochladen …",
                        lambda: self.import_file(module.id))
         menu.addAction(icon("folder"), "Ordner öffnen", lambda: open_path(module.path))
@@ -938,9 +946,9 @@ class ManualPanel(QFrame):
             r, c = divmod(i, 2)
             dl.addWidget(label(text, "fieldLabel"), r * 2, c)
             if key == "Maschinentyp":   # suggestions = product range of profil-clip.de
-                field = QComboBox()
+                field = Dropdown()
                 field.setEditable(True)
-                field.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+                field.setInsertPolicy(Dropdown.InsertPolicy.NoInsert)
                 field.addItems(ws.win.lib.config.get("machine_types") or [])
                 field.setCurrentIndex(-1)
                 field.textActivated.connect(ws.vars_changed)
@@ -1074,7 +1082,14 @@ class Workspace(QWidget):
         self.body.setChildrenCollapsible(False)
         self.library = LibraryPanel(self)
         self.manual = ManualPanel(self)
-        self.body.addWidget(self.library)
+        self.module_editor = ModuleEditor()
+        self.module_editor.back_requested.connect(self.close_module_editor)
+        self.module_editor.saved.connect(self.reload_library)
+        self.module_editor.history_requested.connect(self.show_revision_history)
+        self.library_stack = QStackedWidget()
+        self.library_stack.addWidget(self.library)
+        self.library_stack.addWidget(self.module_editor)
+        self.body.addWidget(self.library_stack)
         self.body.addWidget(self.manual)
         self.body.setStretchFactor(0, 3)
         self.body.setStretchFactor(1, 2)
@@ -1143,6 +1158,45 @@ class Workspace(QWidget):
         self.refresh()
 
     # ---------------------------------------------------------------- views
+    def open_module_editor(self, module_id: str) -> None:
+        if not self.close_module_editor():
+            return
+        self.module_editor.open(self.win.lib.modules[module_id], self.lang)
+        self.library_stack.setCurrentWidget(self.module_editor)
+
+    def show_revision_history(self, module_id: str, language: str) -> None:
+        editor = self.module_editor
+        editing_module = self.library_stack.currentWidget() is editor and editor.module.id == module_id
+        if editing_module and editor.dirty:
+            choice = QMessageBox.question(
+                self, "Ungespeicherte Änderungen", "Baustein speichern und Versionsverlauf öffnen?",
+                QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Save,
+            )
+            if choice != QMessageBox.StandardButton.Save or not editor.save():
+                return
+        module = Module.load(self.win.lib.modules[module_id].path)
+        try:
+            for code in module.languages():
+                ModuleRevision(module.docx_path(code)).capture()
+        except Exception as error:
+            QMessageBox.warning(self, "Versionsverlauf", f"Die aktuelle Fassung konnte nicht gesichert werden.\n\n{error}")
+        self.reload_library()
+        dialog = RevisionDialog(self.win.lib.modules[module_id], language, self)
+        dialog.exec()
+        if dialog.restored:
+            self.reload_library()
+            if editing_module:
+                editor.open(self.win.lib.modules[module_id], language)
+
+    def close_module_editor(self) -> bool:
+        if self.library_stack.currentWidget() is self.module_editor:
+            if not self.module_editor.confirm_leave():
+                return False
+            self.module_editor.unload()
+            self.library_stack.setCurrentWidget(self.library)
+        return True
+
     def _build_lang_buttons(self) -> None:
         clear_layout(self.lang_row)
         for b in self.lang_group.buttons():
@@ -1331,6 +1385,14 @@ class Workspace(QWidget):
     def _start(self, job, status: str) -> None:
         if self.thread is not None or self.machine is None or not self.build_btn.isEnabled():
             return
+        if self.library_stack.currentWidget() is self.module_editor and self.module_editor.dirty:
+            choice = QMessageBox.question(
+                self, "Ungespeicherte Änderungen", "Baustein speichern und Anleitung erstellen?",
+                QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Save,
+            )
+            if choice != QMessageBox.StandardButton.Save or not self.module_editor.save():
+                return
         self.save()
         settings = self.win.settings
         out_dir = Path(settings.value("output_dir", str(Path.home() / "Documents" / "Anleitungen"))).expanduser()
@@ -1457,7 +1519,7 @@ class SettingsDialog(QDialog):
         r2.addWidget(self.out_edit)
         r2.addWidget(text_button("Ändern …", "folder", None, self._choose_out))
         form.addRow("Fertige Anleitungen:", r2)
-        self.engine = QComboBox()
+        self.engine = Dropdown()
         for e in ["auto"] + available_engines():
             self.engine.addItem(ENGINE_NAMES[e], e)
         self.engine.setCurrentIndex(max(0, self.engine.findData(win.settings.value("engine", "auto"))))
@@ -1536,6 +1598,8 @@ class SettingsDialog(QDialog):
         mgr.check(silent=False)
 
     def _ok(self) -> None:
+        if self.new_lib is not None and not self.win.workspace.close_module_editor():
+            return
         s = self.win.settings
         s.setValue("update_feed", self.feed_edit.text().strip())
         s.setValue("auto_update_check", "true" if self.auto_check.isChecked() else "false")
@@ -1590,10 +1654,40 @@ class MainWindow(QMainWindow):
                 sp.restoreState(state)
             sp.splitterMoved.connect(lambda *_, k=key, sp=sp: self.settings.setValue(k, sp.saveState()))
         self._open_initial()
+        self._word_files: dict[Path, tuple[int, int, int]] = {}
+        self._word_timer = QTimer(self, interval=2000, timeout=self._capture_word_versions)
+        self._capture_word_versions()
+        self._word_timer.start()
         self.updates = UpdateManager(self)
         self.updates.available.connect(self.update_banner.show_release)
         if updater.is_frozen():          # the development version is updated with git
             self.updates.start()
+
+    def _capture_word_versions(self) -> None:
+        if self.workspace.thread is not None or QApplication.activeModalWidget() is not None:
+            return
+        changed_paths = set()
+        signatures = {}
+        for module in self.lib.modules.values():
+            for language in module.languages():
+                path = module.docx_path(language)
+                try:
+                    stat = path.stat()
+                    signature = stat.st_ino, stat.st_size, stat.st_mtime_ns
+                    if self._word_files.get(path) != signature and ModuleRevision(path).capture():
+                        changed_paths.add(path)
+                    signatures[path] = signature
+                except Exception:
+                    # An in-progress Word save may temporarily be missing or be an incomplete ZIP.
+                    # Keep the previous snapshot and retry on the next poll.
+                    logging.getLogger(__name__).debug("Word-Version konnte nicht erfasst werden: %s", path, exc_info=True)
+        self._word_files = signatures
+        if changed_paths:
+            self.workspace.reload_library()
+            editor = self.workspace.module_editor
+            if (self.workspace.library_stack.currentWidget() is editor and editor.revision is not None
+                    and editor.revision.path in changed_paths):
+                editor.refresh_external_change()
 
     def _open_initial(self) -> None:
         last = self.settings.value("last_machine", "")
@@ -1609,6 +1703,7 @@ class MainWindow(QMainWindow):
     def set_library(self, lib: Library) -> None:
         self.workspace.load(None)
         self.lib = lib
+        self._word_files.clear()
         self._open_initial()
 
     def closeEvent(self, e):
@@ -1616,6 +1711,10 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Bitte warten", "Die Anleitung wird gerade erstellt.")
             e.ignore()
             return
+        if not self.workspace.close_module_editor():
+            e.ignore()
+            return
+        self._word_timer.stop()
         self.workspace.save_timer.stop()
         self.workspace.save()
         e.accept()
