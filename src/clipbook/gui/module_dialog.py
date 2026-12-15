@@ -3,60 +3,54 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QDialog, QGridLayout,
-                               QFormLayout, QHBoxLayout, QLabel,
-                               QLineEdit, QListWidget, QMessageBox, QPlainTextEdit, QPushButton,
-                               QTabWidget,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (
+    QFormLayout, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+    QMessageBox, QPlainTextEdit, QTabWidget, QVBoxLayout, QWidget,
+)
 
 from ..library import Library, Module, tr
 from .common import lang_name, open_module_in_word, open_path
-from .style import Dropdown
+from .components import BaseDialog, Dropdown, action_button, label
+from .icons import slot_style
 
-class ModuleDialog(QDialog):
+
+class ModuleDialog(BaseDialog):
     def __init__(self, lib: Library, module: Module, parent=None, lang: str = "de"):
-        super().__init__(parent)
         self.lib = lib
         self.module = module
         self.lang = lang
         self.changed_other = False
-        self.setWindowTitle(f"Baustein: {module.label(lang)}")
-        self.resize(1100, 760)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 20, 24, 20)
-        lay.setSpacing(12)
 
-        top = QHBoxLayout()
-        col = QVBoxLayout()
-        col.setSpacing(4)
-        t = QLabel(module.label(lang))
-        t.setObjectName("title")
-        col.addWidget(t)
-        top.addLayout(col, 1)
-        top.addSpacing(16)
-        top.addWidget(QLabel("Sprache:"))
+        lang_picker = QWidget()
+        lp = QHBoxLayout(lang_picker)
+        lp.setContentsMargins(0, 0, 0, 0)
+        lp.setSpacing(8)
+        lp.addWidget(label("Sprache:", "hint"))
         self.lang_box = Dropdown()
         for code in lib.languages:
             self.lang_box.addItem(lang_name(code), code)
         self.lang_box.setCurrentIndex(max(0, lib.languages.index(lang) if lang in lib.languages else 0))
         self.lang_box.currentIndexChanged.connect(self._lang_changed)
-        top.addWidget(self.lang_box)
-        top.addStretch()
-        lay.addLayout(top)
+        lp.addWidget(self.lang_box)
+
+        icon_name, color = slot_style(module.slot)
+        super().__init__(
+            parent,
+            title=module.label(lang),
+            subtitle=f"Baustein-ID: {module.id} · Version {module.version}",
+            window_title=f"Baustein: {module.label(lang)}",
+            icon_name=icon_name,
+            icon_color=color,
+            header_right=lang_picker,
+        )
+        self.resize(980, 720)
 
         self.tabs = QTabWidget()
-        lay.addWidget(self.tabs)
+        self.body.addWidget(self.tabs, 1)
         self._build_info_tab()
-        bb = QHBoxLayout()
-        bb.addStretch()
-        cancel = QPushButton("Abbrechen")
-        cancel.clicked.connect(self.reject)
-        save = QPushButton("Speichern")
-        save.setObjectName("primary")
-        save.clicked.connect(self.save)
-        bb.addWidget(cancel)
-        bb.addWidget(save)
-        lay.addLayout(bb)
+
+        self.add_footer_button("Abbrechen", variant="secondary", slot=self.reject)
+        self.add_footer_button("Speichern", variant="primary", slot=self.save)
 
     # ---------------------------------------------------------------- info tab
     def _build_info_tab(self) -> None:
@@ -78,11 +72,12 @@ class ModuleDialog(QDialog):
         self.kind_box.addItem("Mehrere Kapitel (z. B. Allgemeines)", "chapters")
         self.kind_box.setCurrentIndex(max(0, self.kind_box.findData(m.kind)))
         self.desc_edit = QPlainTextEdit(m.description)
-        self.desc_edit.setFixedHeight(60)
+        self.desc_edit.setFixedHeight(64)
         self.conflicts_edit = QLineEdit(", ".join(m.conflicts))
         self.requires_edit = QLineEdit(", ".join(m.requires))
         form.setContentsMargins(18, 16, 18, 16)
         form.setVerticalSpacing(10)
+        form.setHorizontalSpacing(14)
         form.addRow("Name:", self.title_edit)
         form.addRow("Baugruppe:", self.slot_box)
         form.addRow("Beschreibung:", self.desc_edit)
@@ -96,18 +91,15 @@ class ModuleDialog(QDialog):
             p = m.docx_path(code)
             fl.addWidget(QLabel(lang_name(code)), r, 0)
             if p.exists():
-                b = QPushButton("In Word öffnen")
-                b.setObjectName("link")
-                b.clicked.connect(lambda _=False, p=p: open_module_in_word(p, self))
+                b = action_button("In Word öffnen", variant="link",
+                                  slot=lambda _=False, p=p: open_module_in_word(p, self))
                 fl.addWidget(b, r, 1, Qt.AlignmentFlag.AlignLeft)
             else:
-                miss = QLabel("noch nicht vorhanden – über „Word-Datei hinzufügen“ ergänzen")
-                miss.setObjectName("hint")
-                fl.addWidget(miss, r, 1)
-        b = QPushButton("Ordner öffnen")
-        b.setObjectName("link")
-        b.clicked.connect(lambda: open_path(m.path))
-        fl.addWidget(b, len(self.lib.languages), 0, 1, 2, Qt.AlignmentFlag.AlignLeft)
+                fl.addWidget(label("noch nicht vorhanden – über „Word-Datei hinzufügen“ ergänzen", "hint"), r, 1)
+        fl.addWidget(
+            action_button("Ordner öffnen", variant="link", slot=lambda: open_path(m.path)),
+            len(self.lib.languages), 0, 1, 2, Qt.AlignmentFlag.AlignLeft,
+        )
         fl.setColumnStretch(1, 1)
         form.addRow("Word-Dateien:", files)
 
@@ -115,10 +107,10 @@ class ModuleDialog(QDialog):
         for h in reversed(m.history):
             hist.addItem(f"v{h.get('version')}  {h.get('date', '')}  "
                          f"{('[' + h['language'] + '] ') if h.get('language') else ''}{h.get('note', '')}")
-        hist.setFixedHeight(90)
+        hist.setFixedHeight(96)
         form.addRow("Verlauf:", hist)
-        adv_btn = QPushButton("Erweitert anzeigen")
-        adv_btn.setObjectName("link")
+
+        adv_btn = action_button("Erweitert anzeigen", variant="link")
         adv = QWidget()
         af = QFormLayout(adv)
         af.setContentsMargins(0, 0, 0, 0)
@@ -128,9 +120,10 @@ class ModuleDialog(QDialog):
         af.addRow("Schließt aus (IDs):", self.conflicts_edit)
         af.addRow("Benötigt (IDs):", self.requires_edit)
         adv.setVisible(False)
-        adv_btn.clicked.connect(lambda: (adv.setVisible(not adv.isVisible()),
-                                         adv_btn.setText("Erweitert ausblenden" if adv.isVisible()
-                                                         else "Erweitert anzeigen")))
+        adv_btn.clicked.connect(lambda: (
+            adv.setVisible(not adv.isVisible()),
+            adv_btn.setText("Erweitert ausblenden" if adv.isVisible() else "Erweitert anzeigen"),
+        ))
         adv_row = QHBoxLayout()
         adv_row.addWidget(adv_btn)
         adv_row.addStretch()

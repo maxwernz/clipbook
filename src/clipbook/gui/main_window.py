@@ -1,14 +1,14 @@
-"""Main window – everything in one view:
+"""Main window – unified modern top bar, collapsible sidebar, and two-pane workspace:
 
-    ┌──────────┬───────────────────────────────────────────────────────────┐
-    │ Maschinen│  Name of the machine · language · undo · PDF erstellen    │
-    │          ├──────────────────────────────┬────────────────────────────┤
-    │ ▸ SKT H10│  Bibliothek (tiles by group) │  Anleitung                 │
-    │   SKT H8 │  ┌────┐ ┌────┐ ┌────┐        │  Maschinendaten            │
-    │          │  │tile│ │tile│ │tile│  ──drag──▶ 1  Allgemeines      ×   │
-    │          │  └────┘ └────┘ └────┘        │  10 Clipper DCX5S      ×   │
-    │ ⚙        │                              │  status / result           │
-    └──────────┴──────────────────────────────┴────────────────────────────┘
+    ┌──────────────┬─────────────────────────────────────────────────────────┐
+    │ [● ● ●] ◫ CB │  Machine name  [Type]          [DE|EN]  Panel  [PDF ▶] │
+    ├──────────────┼─────────────────────────────────────────────────────────┤
+    │ Search    ≡ +│  ┌─────────────────────────┬─────────────────────────┐ │
+    │ ▸ SKT H10    │  │ Bibliothek              │ Anleitung               │ │
+    │   SKT H8     │  │ [tile] [tile] ──drag──▶ │ 1  Allgemeines        × │ │
+    ├──────────────┤  └─────────────────────────┴─────────────────────────┘ │
+    │ ⚙ Einst. v0.3│                                                        │
+    └──────────────┴─────────────────────────────────────────────────────────┘
 
 Tiles are dragged from the library into the manual, reordered there, and dragged
 back (or ×) to remove them. Changes are saved automatically; Ctrl+Z undoes.
@@ -22,30 +22,41 @@ import traceback
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QPoint, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QAction, QKeySequence, QPixmap
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QDialog, QDialogButtonBox,
-                               QCheckBox, QFileDialog, QFormLayout, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout,
-                               QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox,
-                               QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
-                               QSplitter, QStackedWidget,
-                               QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtGui import QAction, QColor, QKeySequence
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QFileDialog, QFormLayout, QFrame,
+    QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
+    QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
+    QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QToolButton,
+    QVBoxLayout, QWidget,
+)
 
+from .. import __version__, updater
 from ..build import BuildError, build_manual
 from ..engines import available_engines
 from ..library import Library, Machine, Module, slugify
 from ..module_revision import ModuleRevision
 from ..outline import Entry, outline
+from .chrome import WindowDragBar, install_window_chrome_hook, mac_left_inset
 from .common import app_settings, open_module_in_word, open_path
+from .components import (
+    shortcut_tip, BaseDialog, BrandMark, Dropdown, ElidedLabel, EmptyState, HairlineDivider,
+    HairlineSplitter, InlineTitleEdit, PopupMenu, SearchField, SegmentedControl,
+    StatusPill, action_button, badge, card, clear_layout, fmt_date, icon_button,
+    icon_label, label, repolish, sub_card,
+)
 from .flow import FlowLayout
-from .icons import icon, pixmap, slot_style
-from .import_dialog import ImportDialog
-from .update_ui import UpdateBanner, UpdateManager, describe
-from .. import __version__, updater
+from .icons import icon, slot_style
+from .import_dialog import ImportDialog, ImportPanel
 from .module_dialog import ModuleDialog
 from .module_editor import ModuleEditor
-from .pdf_preview import PdfPreview
-from .revision_dialog import RevisionDialog
-from .style import ACCENT, ASSETS, ERROR, MUTED, OK, WARN, Dropdown, PopupMenu
+from .pdf_preview import PdfPreview, PdfPreviewView
+from .revision_dialog import RevisionDialog, RevisionPanel
+from .theme import (
+    ACCENT, BG_CANVAS, BG_SIDEBAR, BG_SURFACE, ERROR, MUTED, OK,
+    TEXT_ON_ACCENT, TEXT_SECONDARY, TEXT_SUBTLE, THEME, WARN,
+)
+from .update_ui import UpdateBanner, UpdateManager, describe
 
 LANG_LABELS = {"de": "Deutsch", "en": "English", "it": "Italiano", "fr": "Français", "es": "Español"}
 MAIN_VARIABLES = [("Maschinentyp", "Maschinentyp"), ("Kunde", "Kunde"),
@@ -54,103 +65,8 @@ ENGINE_NAMES = {"auto": "Automatisch (empfohlen)", "word": "Microsoft Word", "li
                 "none": "Kein PDF – nur Word-Datei"}
 
 
-# ---------------------------------------------------------------- helpers
-
-def label(text: str = "", name: str | None = None, wrap: bool = False) -> QLabel:
-    lbl = QLabel(text)
-    if name:
-        lbl.setObjectName(name)
-    lbl.setWordWrap(wrap)
-    return lbl
-
-
-class ElidedLabel(QLabel):
-    """One-line label that shortens itself with "…" when there is not enough room.
-    The full text is shown as tooltip. Width follows the layout (any size)."""
-
-    def __init__(self, text: str = "", name: str | None = None, lines: int = 1):
-        super().__init__()
-        if name:
-            self.setObjectName(name)
-        self._full = ""
-        self._lines = lines
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.setWordWrap(lines > 1)
-        if lines > 1:
-            self.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        self.setText(text)
-
-    def setText(self, text: str) -> None:  # noqa: N802 (Qt naming)
-        self._full = text or ""
-        self._update()
-
-    def fullText(self) -> str:  # noqa: N802
-        return self._full
-
-    def resizeEvent(self, e):
-        super().resizeEvent(e)
-        self._update()
-
-    def minimumSizeHint(self):
-        sh = super().minimumSizeHint()
-        sh.setWidth(20)
-        return sh
-
-    def _update(self) -> None:
-        fm = self.fontMetrics()
-        width = max(self.width() - 2, 10)
-        if self._lines == 1:
-            shown = fm.elidedText(self._full, Qt.TextElideMode.ElideRight, width)
-        else:   # wrap over several lines, shorten the rest
-            words, lines, cur = self._full.split(), [], ""
-            for w in words:
-                trial = f"{cur} {w}".strip()
-                if fm.horizontalAdvance(trial) <= width or not cur:
-                    cur = trial
-                else:
-                    lines.append(cur)
-                    cur = w
-            lines.append(cur)
-            if len(lines) > self._lines:
-                lines = lines[:self._lines - 1] + [" ".join(lines[self._lines - 1:])]
-            lines = [fm.elidedText(l, Qt.TextElideMode.ElideRight, width) for l in lines]
-            shown = "\n".join(lines)
-        super().setText(shown)
-        self.setToolTip(self._full if shown.replace("\n", " ") != self._full else "")
-
-
-class LogoLabel(QLabel):
-    """Profil-Clip logo, scaled sharply to the available width."""
-
-    def __init__(self):
-        super().__init__()
-        self._src = QPixmap(str(ASSETS / "logo.png"))
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.setToolTip("Profi L-Clip GmbH · Verpackungstechnik")
-
-    def resizeEvent(self, e):
-        super().resizeEvent(e)
-        self._apply(self.width())
-
-    def _apply(self, width: int) -> None:
-        if self._src.isNull() or width <= 0:
-            return
-        dpr = self.devicePixelRatioF() or 1.0
-        pm = self._src.scaledToWidth(round(width * dpr), Qt.TransformationMode.SmoothTransformation)
-        pm.setDevicePixelRatio(dpr)
-        self.setPixmap(pm)
-        self.setFixedHeight(round(pm.height() / dpr))
-
-
-def icon_label(name: str, color: str, size: int = 18) -> QLabel:
-    lbl = QLabel()
-    lbl.setPixmap(pixmap(name, color, size))
-    lbl.setFixedSize(size, size)
-    return lbl
-
-
 def draft_marker(module: Module, size: int = 14) -> QLabel | None:
-    """Orange sign for modules whose tables contain unchecked draft rows."""
+    """Amber marker for modules whose tables contain unchecked draft rows."""
     n = module.draft_count()
     if not n:
         return None
@@ -160,66 +76,10 @@ def draft_marker(module: Module, size: int = 14) -> QLabel | None:
     return w
 
 
-def badge(name: str, color: str, box: int = 32, size: int = 18) -> QLabel:
-    """Colored icon on a light tinted square."""
-    lbl = QLabel()
-    lbl.setPixmap(pixmap(name, color, size))
-    lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    lbl.setFixedSize(box, box)
-    r, g, b = (int(color[i:i + 2], 16) for i in (1, 3, 5))
-    lbl.setStyleSheet(f"background:rgba({r},{g},{b},30);border-radius:8px;")
-    return lbl
-
-
-def icon_button(name: str, tip: str, slot=None, color: str = "#3b4456") -> QToolButton:
-    b = QToolButton()
-    b.setObjectName("iconButton")
-    b.setIcon(icon(name, color))
-    b.setToolTip(tip)
-    b.setCursor(Qt.CursorShape.PointingHandCursor)
-    if slot:
-        b.clicked.connect(slot)
-    return b
-
-
-def text_button(text: str, icon_name: str | None = None, name: str | None = None, slot=None,
-                color: str = "#3b4456") -> QPushButton:
-    b = QPushButton(text)
-    if name:
-        b.setObjectName(name)
-    if icon_name:
-        b.setIcon(icon(icon_name, color))
-    b.setCursor(Qt.CursorShape.PointingHandCursor)
-    if slot:
-        b.clicked.connect(slot)
-    return b
-
-
-def repolish(w: QWidget) -> None:
-    w.style().unpolish(w)
-    w.style().polish(w)
-
-
-def clear_layout(lay) -> None:
-    while lay.count():
-        item = lay.takeAt(0)
-        w = item.widget()
-        if w is not None:
-            w.setParent(None)
-            w.deleteLater()
-        elif item.layout():
-            clear_layout(item.layout())
-
-
-def fmt_date(iso: str) -> str:
-    try:
-        return _dt.datetime.fromisoformat(iso).strftime("%d.%m.%Y %H:%M")
-    except ValueError:
-        return iso
-
+# ---------------------------------------------------------------- drag & drop
 
 class DragController:
-    """Drag & drop inside the app (no OS drag session): a translucent copy of the tile
+    """Drag & drop inside the app (no OS drag session): an elevated copy of the tile
     follows the mouse, the manual shows where it will land, release drops it."""
 
     MODULE, CHAPTER = "module", "chapter"
@@ -241,9 +101,13 @@ class DragController:
         ghost = QLabel(host)
         ghost.setPixmap(pm)
         ghost.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        effect = QGraphicsOpacityEffect(ghost)
-        effect.setOpacity(0.92)
-        ghost.setGraphicsEffect(effect)
+        shadow = QGraphicsDropShadowEffect(ghost)
+        shadow.setBlurRadius(20)
+        shadow.setOffset(0, 6)
+        c = QColor(THEME.shadow)
+        c.setAlpha(45)
+        shadow.setColor(c)
+        ghost.setGraphicsEffect(shadow)
         ghost.adjustSize()
         self.hot = QPoint(min(40, ghost.width() // 2), ghost.height() // 2)
         self.ghost, self.kind, self.payload = ghost, kind, payload
@@ -339,33 +203,44 @@ class DraggableTile(QFrame):
         self._dragging = False
 
 
-# ---------------------------------------------------------------- machines (left)
+# ---------------------------------------------------------------- machines sidebar (left)
 
 class MachineItem(QFrame):
     clicked = Signal()
 
     def __init__(self, machine: Machine, selected: bool, menu_factory):
         super().__init__()
+        self._selected = selected
         self.setObjectName("machineItem")
         self.setProperty("selected", selected)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(10, 8, 6, 8)
-        lay.setSpacing(10)
-        lay.addWidget(badge("machine", ACCENT if selected else "#64748b", 30, 16))
+        lay.setContentsMargins(9, 7, 5, 7)
+        lay.setSpacing(9)
+        lay.addWidget(badge("machine", ACCENT if selected else MUTED, 28, 15, radius=7))
         col = QVBoxLayout()
         col.setSpacing(1)
         col.addWidget(ElidedLabel(machine.name, "machineName"))
         typ = machine.variables.get("Maschinentyp", "")
-        sub = " · ".join(x for x in (typ, machine.language.upper(), f"{len(machine.modules)} Bausteine") if x)
+        count = len(machine.modules)
+        summary = "1 Baustein" if count == 1 else f"{count} Bausteine"
+        sub = " · ".join(x for x in (typ, machine.language.upper(), summary) if x)
         col.addWidget(ElidedLabel(sub, "hint"))
         lay.addLayout(col, 1)
-        more = QToolButton()
-        more.setObjectName("iconButton")
-        more.setIcon(icon("dots", "#8a93a3"))
-        more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        more.setMenu(menu_factory(machine))
-        lay.addWidget(more)
+        self._more = icon_button("dots", "Aktionen", color=TEXT_SECONDARY if selected else TEXT_SUBTLE,
+                                 size=15, box=26)
+        self._more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._more.setMenu(menu_factory(machine))
+        lay.addWidget(self._more)
+
+    def enterEvent(self, event):
+        self._more.setIcon(icon("dots", TEXT_SECONDARY, 15))
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        if not self._selected:
+            self._more.setIcon(icon("dots", TEXT_SUBTLE, 15))
+        super().leaveEvent(event)
 
     def mouseReleaseEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton:
@@ -379,43 +254,109 @@ class MachinesPanel(QFrame):
         super().__init__()
         self.win = win
         self.setObjectName("sidebar")
-        self.setMinimumWidth(190)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 18, 12, 12)
-        lay.setSpacing(6)
-        lay.addWidget(LogoLabel())
-        lay.addSpacing(14)
-        head = QHBoxLayout()
-        head.addWidget(label("MASCHINEN", "panelCaption"), 1)
+        self.setMinimumWidth(THEME.sidebar_min_width)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        # Unified 40px sidebar top bar (aligns seamlessly with traffic lights & workspace top bar)
+        self.header_bar = WindowDragBar()
+        self.header_bar.setObjectName("sidebarHeader")
+        self.header_bar.setFixedHeight(THEME.topbar_height)
+        self._header_layout = QHBoxLayout(self.header_bar)
+        self._header_layout.setSpacing(6)
+        self.toggle_btn = icon_button("sidebar", shortcut_tip("Seitenleiste ausblenden", "Ctrl+\\"),
+                                      win.toggle_sidebar, TEXT_SECONDARY, size=15, box=26)
+        self._header_layout.addWidget(self.toggle_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._header_layout.addWidget(BrandMark("Clipbook"), 0, Qt.AlignmentFlag.AlignVCenter)
+        self._header_layout.addStretch(1)
+        self.new_btn = icon_button("plus", "Neue Maschine anlegen", self.new_machine, ACCENT, size=15, box=26)
+        self._header_layout.addWidget(self.new_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.sync_chrome_inset()
+        root.addWidget(self.header_bar)
+
+        # Search + filter controls (both exact 28px height)
+        body = QVBoxLayout()
+        body.setContentsMargins(10, 10, 10, 8)
+        body.setSpacing(8)
+
+        search_row = QHBoxLayout()
+        search_row.setSpacing(6)
+        self.search = SearchField("Maschine suchen …", subtle=True, compact=True)
+        self.search.textChanged.connect(lambda: self.refresh())
+        search_row.addWidget(self.search, 1)
+
         self.sort_order = "name_asc"
         self.language_filter: str | None = None
         self.filter_languages: list[str] = []
-        self.filter_button = icon_button("sliders", "Maschinen sortieren und filtern")
-        self.filter_button.setAccessibleName("Maschinen sortieren und filtern")
+        self.filter_button = icon_button("sliders", "Maschinen sortieren und filtern", size=15, box=28)
         self.filter_menu = PopupMenu(self.filter_button)
         self.filter_menu.aboutToShow.connect(self._populate_filter_menu)
         self.filter_button.setMenu(self.filter_menu)
         self.filter_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        head.addWidget(self.filter_button)
-        head.addWidget(icon_button("plus", "Neue Maschine anlegen", self.new_machine, ACCENT))
-        lay.addLayout(head)
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("Maschine suchen …")
-        self.search.setClearButtonEnabled(True)
-        self.search.addAction(icon("search", "#8a93a3"), QLineEdit.ActionPosition.LeadingPosition)
-        self.search.textChanged.connect(lambda: self.refresh())
-        lay.addWidget(self.search)
+        search_row.addWidget(self.filter_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        body.addLayout(search_row)
+
+        caption_row = QHBoxLayout()
+        caption_row.setContentsMargins(2, 2, 2, 0)
+        caption_row.addWidget(label("MASCHINEN", "panelCaption"), 0, Qt.AlignmentFlag.AlignVCenter)
+        caption_row.addStretch()
+        self.count_caption = label("", "hint")
+        caption_row.addWidget(self.count_caption, 0, Qt.AlignmentFlag.AlignVCenter)
+        body.addLayout(caption_row)
+
+        # Inline new-machine input row (replaces modal QInputDialog)
+        self.create_row = QFrame()
+        self.create_row.setObjectName("inlineCreateRow")
+        cr = QHBoxLayout(self.create_row)
+        cr.setContentsMargins(6, 4, 4, 4)
+        cr.setSpacing(4)
+        self.create_edit = QLineEdit()
+        self.create_edit.setPlaceholderText("z. B. SKT H10 Müller …")
+        self.create_edit.returnPressed.connect(self._commit_new_machine)
+        cr.addWidget(self.create_edit, 1)
+        cr.addWidget(icon_button("check", "Anlegen (Enter)", self._commit_new_machine, ACCENT, size=14, box=24))
+        cr.addWidget(icon_button("x", "Abbrechen (Esc)", self._cancel_new_machine, TEXT_SUBTLE, size=14, box=24))
+        self.create_row.hide()
+        body.addWidget(self.create_row)
+
         host = QWidget()
         self.list = QVBoxLayout(host)
-        self.list.setContentsMargins(0, 4, 0, 4)
-        self.list.setSpacing(4)
+        self.list.setContentsMargins(0, 0, 0, 4)
+        self.list.setSpacing(3)
         sc = QScrollArea()
         sc.setWidgetResizable(True)
         sc.setFrameShape(QFrame.Shape.NoFrame)
         sc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         sc.setWidget(host)
-        lay.addWidget(sc, 1)
-        lay.addWidget(text_button("Einstellungen", "settings", "flat", lambda: SettingsDialog(win).exec()))
+        body.addWidget(sc, 1)
+        root.addLayout(body, 1)
+
+        # Clean bottom utility bar
+        footer = QFrame()
+        footer.setObjectName("sidebarFooter")
+        footer.setFixedHeight(38)
+        fl = QHBoxLayout(footer)
+        fl.setContentsMargins(8, 0, 12, 0)
+        fl.setSpacing(6)
+        self.settings_btn = action_button("Einstellungen", variant="ghost", size="sm",
+                                          icon_name="settings", slot=win.toggle_settings)
+        self.settings_btn.setObjectName("sidebarFooterBtn")
+        self.settings_btn.setProperty("active", False)
+        fl.addWidget(self.settings_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        fl.addStretch()
+        fl.addWidget(label(f"v{__version__}", "hint"), 0, Qt.AlignmentFlag.AlignVCenter)
+        root.addWidget(footer)
+
+    def set_settings_active(self, active: bool) -> None:
+        if bool(self.settings_btn.property("active")) != active:
+            self.settings_btn.setProperty("active", active)
+            repolish(self.settings_btn)
+
+    def sync_chrome_inset(self) -> None:
+        left_inset = mac_left_inset(self.win) or 10
+        self._header_layout.setContentsMargins(left_inset, 0, 8, 0)
 
     def refresh(self, current: Path | None = None) -> None:
         if current is None and self.win.workspace.machine is not None:
@@ -432,7 +373,7 @@ class MachinesPanel(QFrame):
         if self.language_filter not in self.filter_languages:
             self.language_filter = None
         language = self.language_filter
-        self.filter_button.setIcon(icon("sliders", ACCENT if language is not None else "#3b4456"))
+        self.filter_button.setIcon(icon("sliders", ACCENT if language is not None else TEXT_SECONDARY, 15))
 
         order = self.sort_order
         matches = [m for m in machines
@@ -441,20 +382,24 @@ class MachinesPanel(QFrame):
         matches.sort(key=lambda m: m.name.casefold(), reverse=order == "name_desc")
         if order == "last_built":
             matches.sort(key=lambda m: m.last_built, reverse=True)
+        self.count_caption.setText(str(len(matches)) if machines else "")
         for m in matches:
             it = MachineItem(m, current is not None and m.path == current, self._menu)
             it.clicked.connect(lambda m=m: self.selected.emit(m))
             self.list.addWidget(it)
         if not machines:
-            self.list.addWidget(label("Noch keine Maschine.\nMit + eine neue anlegen.", "hint", wrap=True))
+            self.list.addWidget(EmptyState(
+                "machine", "Noch keine Maschine", "Lege die erste Anleitung an.",
+                "Neue Maschine", self.new_machine,
+            ))
         elif not matches:
-            self.list.addWidget(label("Keine passenden Maschinen.", "hint", wrap=True))
+            self.list.addWidget(EmptyState("search", "Keine Treffer", "Filter oder Suche anpassen."))
         self.list.addStretch()
 
     def _populate_filter_menu(self) -> None:
         menu = self.filter_menu
         menu.clear()
-        menu.addSection("Sortieren")
+        menu.add_section("Sortieren")
         for order, title in (("name_asc", "Name (A–Z)"), ("name_desc", "Name (Z–A)"),
                              ("last_built", "Zuletzt erstellt")):
             action = menu.addAction(title)
@@ -462,7 +407,7 @@ class MachinesPanel(QFrame):
             action.setChecked(order == self.sort_order)
             action.triggered.connect(lambda checked, order=order: self._set_sort_order(order))
         menu.addSeparator()
-        menu.addSection("Sprache")
+        menu.add_section("Sprache")
         languages = [(None, "Alle Sprachen")]
         languages.extend((code, LANG_LABELS.get(code, code.upper())) for code in self.filter_languages)
         for code, title in languages:
@@ -481,10 +426,10 @@ class MachinesPanel(QFrame):
 
     def _menu(self, machine: Machine) -> PopupMenu:
         menu = PopupMenu(self)
-        menu.addAction(icon("edit"), "Umbenennen …", lambda: self.rename(machine))
-        menu.addAction(icon("copy"), "Duplizieren …", lambda: self.duplicate(machine))
+        menu.add_item("edit", "Umbenennen …", lambda: self.rename(machine))
+        menu.add_item("copy", "Duplizieren …", lambda: self.duplicate(machine))
         menu.addSeparator()
-        menu.addAction(icon("trash", ERROR), "Löschen", lambda: self.delete(machine))
+        menu.add_item("trash", "Löschen", lambda: self.delete(machine), ERROR)
         return menu
 
     def _unique_path(self, name: str) -> Path:
@@ -497,27 +442,38 @@ class MachinesPanel(QFrame):
         return path
 
     def new_machine(self) -> None:
-        name, ok = QInputDialog.getText(self, "Neue Maschine", "Name (z. B. „SKT H10 Müller GmbH“):")
-        if not ok or not name.strip():
+        self.create_edit.clear()
+        self.create_row.show()
+        self.create_edit.setFocus()
+
+    def _cancel_new_machine(self) -> None:
+        self.create_edit.clear()
+        self.create_row.hide()
+
+    def _commit_new_machine(self) -> None:
+        name = self.create_edit.text().strip()
+        if not name:
+            self._cancel_new_machine()
             return
+        self._cancel_new_machine()
         lib = self.win.lib
-        m = Machine(name=name.strip(), language=lib.default_language)
+        m = Machine(name=name, language=lib.default_language)
         m.modules = lib.sort_by_slot([mods[0].id for s in lib.slots if s.required
                                       for mods in [lib.modules_in_slot(s.id)] if mods])
         m.save(self._unique_path(name))
         self.selected.emit(m)
 
     def rename(self, machine: Machine) -> None:
+        ws = self.win.workspace
+        if ws.machine is not None and ws.machine.path == machine.path:
+            self.win.show_workspace()
+            ws.name_edit.setFocus()
+            ws.name_edit.selectAll()
+            return
         name, ok = QInputDialog.getText(self, "Umbenennen", "Neuer Name:", text=machine.name)
         if ok and name.strip():
-            ws = self.win.workspace
-            if ws.machine is not None and ws.machine.path == machine.path:
-                ws.machine.name = name.strip()
-                ws.name_edit.setText(ws.machine.name)
-                ws.machine.save()
-            else:
-                machine.name = name.strip()
-                machine.save()
+            machine.name = name.strip()
+            machine.save()
             self.refresh()
 
     def duplicate(self, machine: Machine) -> None:
@@ -557,38 +513,32 @@ class LibraryTile(DraggableTile):
         self.module = module
         self.setObjectName("tile")
         self.setProperty("used", used)
-        self.setFixedSize(172, 112)
+        self.setFixedSize(172, 110)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         lang = ws.lang
         icon_name, color = slot_style(module.slot)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 10, 6, 10)
+        lay.setContentsMargins(12, 10, 10, 10)
         lay.setSpacing(6)
         top = QHBoxLayout()
         top.setSpacing(6)
-        top.addWidget(badge(icon_name, color))
+        top.addWidget(badge(icon_name, color, 28, 16, radius=7), 0, Qt.AlignmentFlag.AlignVCenter)
         top.addStretch()
         if used:
-            ok = icon_label("check-circle", OK, 18)
+            ok = icon_label("check-circle", OK, 16)
             ok.setToolTip("Ist in der Anleitung enthalten")
-            top.addWidget(ok)
-        more = QToolButton()
-        more.setObjectName("iconButton")
-        more.setIcon(icon("dots", "#8a93a3"))
-        more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        more.setMenu(ws.library.module_menu(module, self))
-        top.addWidget(more)
+            top.addWidget(ok, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._more = icon_button("dots", "Baustein-Aktionen", color=TEXT_SUBTLE, size=15, box=24)
+        self._more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._more.setMenu(ws.library.module_menu(module, self))
+        top.addWidget(self._more, 0, Qt.AlignmentFlag.AlignVCenter)
         lay.addLayout(top)
         title = ElidedLabel(module.label(lang), "tileTitle", lines=2)
         title.setFixedHeight(36)
         lay.addWidget(title)
         lay.addStretch()
         have = module.languages()
-        meta = []
-        if have:
-            meta.append(" ".join(c.upper() for c in have))
-        else:
-            meta.append("Kein Word-Dokument")
+        meta = [" ".join(c.upper() for c in have)] if have else ["Kein Word-Dokument"]
         bottom = QHBoxLayout()
         bottom.setSpacing(4)
         bottom.addWidget(label(" · ".join(meta), "hint"))
@@ -605,6 +555,14 @@ class LibraryTile(DraggableTile):
             tip.append(module.description)
         tip.append("Ziehen oder doppelklicken zum Hinzufügen")
         self.setToolTip("\n".join(tip))
+
+    def enterEvent(self, event):
+        self._more.setIcon(icon("dots", TEXT_SECONDARY, 15))
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._more.setIcon(icon("dots", TEXT_SUBTLE, 15))
+        super().leaveEvent(event)
 
     def drag_payload(self) -> str:
         return self.module.id
@@ -623,25 +581,26 @@ class LibraryPanel(QFrame):
         self.setObjectName("panel")
         self.setMinimumWidth(340)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(18, 14, 10, 12)
+        lay.setContentsMargins(16, 12, 10, 12)
         lay.setSpacing(10)
         head = QHBoxLayout()
-        head.addWidget(icon_label("layers", ACCENT, 20))
-        head.addWidget(label("Bibliothek", "panelTitle"))
-        head.addSpacing(12)
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("Baustein suchen …")
-        self.search.addAction(icon("search", "#8a93a3"), QLineEdit.ActionPosition.LeadingPosition)
+        head.setContentsMargins(0, 0, 6, 0)
+        head.setSpacing(8)
+        head.addWidget(icon_label("layers", ACCENT, 17), 0, Qt.AlignmentFlag.AlignVCenter)
+        head.addWidget(label("Bibliothek", "panelTitle"), 0, Qt.AlignmentFlag.AlignVCenter)
+        head.addSpacing(8)
+        self.search = SearchField("Baustein suchen …", compact=True)
         self.search.textChanged.connect(lambda: self.refresh())
         self.search.setMinimumWidth(90)
-        head.addWidget(self.search, 1)
-        self.add_btn = text_button("Word-Datei hinzufügen", "upload", None, lambda: self.import_file())
-        self.add_btn.setToolTip("Neue oder geänderte Word-Datei hinzufügen")
-        head.addWidget(self.add_btn)
-        head.addSpacing(6)
+        head.addWidget(self.search, 1, Qt.AlignmentFlag.AlignVCenter)
+        self.add_btn = action_button(
+            "Word-Datei hinzufügen", variant="secondary", size="sm",
+            icon_name="upload", slot=lambda: self.import_file(),
+            tip="Neue oder geänderte Word-Datei hinzufügen",
+        )
+        head.addWidget(self.add_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         lay.addLayout(head)
-        self.hint = ElidedLabel("Bausteine in die Anleitung ziehen · Doppelklick fügt hinzu · "
-                                "zum Entfernen zurück hierher ziehen", "hint")
+        self.hint = ElidedLabel("Per Doppelklick oder Ziehen hinzufügen · Zum Entfernen zurückziehen", "hint")
         lay.addWidget(self.hint)
         host = QWidget()
         self.sections = QVBoxLayout(host)
@@ -660,21 +619,25 @@ class LibraryPanel(QFrame):
         lang = self.ws.lang
         used = set(self.ws.machine.modules) if self.ws.machine else set()
         flt = self.search.text().strip().lower()
+        shown_any = False
         for slot in lib.slots:
             mods = [m for m in sorted(lib.modules_in_slot(slot.id), key=lambda m: m.label(lang))
                     if not flt or flt in (m.label(lang) + " " + m.id).lower()]
             if not mods:
                 continue
+            shown_any = True
             icon_name, color = slot_style(slot.id)
             h = QHBoxLayout()
             h.setContentsMargins(0, 10, 0, 2)
-            h.addWidget(icon_label(icon_name, color, 16))
-            h.addWidget(label(slot.label("de"), "sectionTitle"))
+            h.setSpacing(6)
+            h.addWidget(icon_label(icon_name, color, 15), 0, Qt.AlignmentFlag.AlignVCenter)
+            h.addWidget(label(slot.label("de"), "sectionTitle"), 0, Qt.AlignmentFlag.AlignVCenter)
             rule = ("eine Variante wählen" if slot.max == 1 and len(mods) > 1 else
                     "mehrere möglich" if slot.max is None else "")
             if slot.required:
                 rule = (rule + " · " if rule else "") + "Pflicht"
-            h.addWidget(label(rule, "hint"))
+            if rule:
+                h.addWidget(label(rule, "hint"), 0, Qt.AlignmentFlag.AlignVCenter)
             h.addStretch()
             self.sections.addLayout(h)
             box = QWidget()
@@ -682,30 +645,33 @@ class LibraryPanel(QFrame):
             for m in mods:
                 flow.addWidget(LibraryTile(self.ws, m, m.id in used))
             self.sections.addWidget(box)
+        if not shown_any:
+            self.sections.addWidget(EmptyState("search", "Keine Bausteine gefunden",
+                                               "Suchbegriff ändern oder neue Word-Datei hinzufügen."))
         self.sections.addStretch()
 
     def module_menu(self, module: Module, parent: QWidget) -> PopupMenu:
         menu = PopupMenu(parent)
         in_manual = self.ws.machine is not None and module.id in self.ws.machine.modules
         if in_manual:
-            menu.addAction(icon("x"), "Aus der Anleitung entfernen",
-                           lambda: self.ws.remove_index(self.ws.machine.modules.index(module.id)))
+            menu.add_item("x", "Aus der Anleitung entfernen",
+                          lambda: self.ws.remove_index(self.ws.machine.modules.index(module.id)))
         else:
-            menu.addAction(icon("plus", ACCENT), "Zur Anleitung hinzufügen",
-                           lambda: self.ws.add_module(module.id))
+            menu.add_item("plus", "Zur Anleitung hinzufügen",
+                          lambda: self.ws.add_module(module.id), ACCENT)
         menu.addSeparator()
-        menu.addAction(icon("edit"), "Baustein bearbeiten …", lambda: self.ws.open_module_editor(module.id))
+        menu.add_item("edit", "Baustein bearbeiten …", lambda: self.ws.open_module_editor(module.id))
         lang = self.ws.lang
         have = module.languages()
         if have:
             p = module.docx_path(lang) if lang in have else module.docx_path(have[0])
-            menu.addAction(icon("word"), f"In Word öffnen ({p.stem.upper()})", lambda: open_module_in_word(p, parent))
+            menu.add_item("word", f"In Word öffnen ({p.stem.upper()})", lambda: open_module_in_word(p, parent))
         if have or module.word_revisions:
-            menu.addAction(icon("undo"), "Versionsverlauf …",
-                           lambda: self.ws.show_revision_history(module.id, lang))
-        menu.addAction(icon("upload"), "Neue Fassung / Übersetzung hochladen …",
-                       lambda: self.import_file(module.id))
-        menu.addAction(icon("folder"), "Ordner öffnen", lambda: open_path(module.path))
+            menu.add_item("history", "Versionsverlauf …",
+                          lambda: self.ws.show_revision_history(module.id, lang))
+        menu.add_item("upload", "Neue Fassung / Übersetzung hochladen …",
+                      lambda: self.import_file(module.id))
+        menu.add_item("folder", "Ordner öffnen", lambda: open_path(module.path))
         return menu
 
     def edit(self, mid: str) -> None:
@@ -714,15 +680,12 @@ class LibraryPanel(QFrame):
         self.ws.reload_library()
 
     def import_file(self, module_id: str | None = None) -> None:
-        dlg = ImportDialog(self.ws.win.lib, self, module_id=module_id)
-        if dlg.exec():
-            self.ws.reload_library()
+        self.ws.open_import_panel(module_id)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        # narrow library: button shows only its icon
-        self.add_btn.setText("" if self.width() < 560 else "Word-Datei hinzufügen")
-        self.hint.setVisible(self.width() >= 520)
+        self.add_btn.setText("" if self.width() < 540 else "Word-Datei hinzufügen")
+        self.hint.setVisible(self.width() >= 500)
 
     def set_drop_highlight(self, on: bool) -> None:
         """Shown while a chapter tile is dragged over the library: dropping removes it."""
@@ -749,14 +712,14 @@ class ChapterTile(DraggableTile):
         outer.setContentsMargins(6, 6, 6, 6)
         outer.setSpacing(4)
         row = QHBoxLayout()
-        row.setSpacing(8)
-        row.addWidget(icon_label("grip", "#b3bac6", 16))
+        row.setSpacing(7)
+        row.addWidget(icon_label("grip", TEXT_SUBTLE, 14))
         nums = [e.number for e in entries]
         num = label(nums[0] if len(nums) == 1 else (f"{nums[0]}–{nums[-1]}" if nums else "–"), "chapterNo")
-        num.setFixedWidth(44)
+        num.setFixedWidth(40)
         num.setAlignment(Qt.AlignmentFlag.AlignCenter)
         row.addWidget(num)
-        row.addWidget(badge(icon_name, color, 30, 17))
+        row.addWidget(badge(icon_name, color, 28, 15, radius=7))
         col = QVBoxLayout()
         col.setSpacing(1)
         title = ElidedLabel(module.label(lang), "tileTitle")
@@ -771,19 +734,20 @@ class ChapterTile(DraggableTile):
         sub = ElidedLabel(" · ".join(bits), "hint")
         col.addWidget(sub)
         row.addLayout(col, 1)
-        if (dm := draft_marker(module, 16)) is not None:
+        if (dm := draft_marker(module, 15)) is not None:
             row.addWidget(dm)
         if module.has_text() and lang not in module.languages():
-            w = icon_label("globe", WARN, 16)
+            w = icon_label("globe", WARN, 15)
             w.setToolTip(f"Kein Text auf {LANG_LABELS.get(lang, lang)} – deutscher Text wird verwendet")
             row.addWidget(w)
         expanded = module.id in ws.expanded
         self.expand_btn = icon_button("chevron-down" if expanded else "chevron-right",
-                                      "Gliederung anzeigen", self.toggle, "#6c6c6c")
+                                      "Gliederung anzeigen", self.toggle, MUTED, size=14, box=24)
         self.expand_btn.setEnabled(bool(entries))
         row.addWidget(self.expand_btn)
-        row.addWidget(icon_button("x", "Aus der Anleitung entfernen",
-                                  lambda: ws.remove_index(self.index), "#8a93a3"))
+        self._remove_btn = icon_button("x", "Aus der Anleitung entfernen",
+                                       lambda: ws.remove_index(self.index), TEXT_SUBTLE, size=14, box=24)
+        row.addWidget(self._remove_btn)
         outer.addLayout(row)
         self.details = label("", "outlineText", wrap=True)
         lines = []
@@ -792,15 +756,23 @@ class ChapterTile(DraggableTile):
                 lines.append(f"<b>{e.number}&nbsp;&nbsp;{e.text}</b>")
             lines += [f"<span style='color:{MUTED}'>{c.number}</span>&nbsp;&nbsp;{c.text}" for c in e.children]
         self.details.setText("<br>".join(lines) or f"<span style='color:{MUTED}'>keine Unterkapitel</span>")
-        self.details.setContentsMargins(78, 0, 8, 6)
+        self.details.setContentsMargins(72, 0, 8, 6)
         self.details.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.details.setVisible(expanded)
         outer.addWidget(self.details)
 
+    def enterEvent(self, event):
+        self._remove_btn.setIcon(icon("x", TEXT_SECONDARY, 14))
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._remove_btn.setIcon(icon("x", TEXT_SUBTLE, 14))
+        super().leaveEvent(event)
+
     def toggle(self) -> None:
         vis = not self.details.isVisible()
         self.details.setVisible(vis)
-        self.expand_btn.setIcon(icon("chevron-down" if vis else "chevron-right", "#6c6c6c"))
+        self.expand_btn.setIcon(icon("chevron-down" if vis else "chevron-right", MUTED, 14))
         (self.ws.expanded.add if vis else self.ws.expanded.discard)(self.module.id)
 
     def drag_payload(self) -> str:
@@ -825,12 +797,12 @@ class ChapterList(QWidget):
         self.tiles: list[ChapterTile] = []
         self.indicator = QFrame()
         self.indicator.setObjectName("dropIndicator")
-        self.indicator.setFixedHeight(4)
+        self.indicator.setFixedHeight(3)
         self.indicator.hide()
         self.empty = QLabel("Bausteine aus der Bibliothek hierher ziehen")
         self.empty.setObjectName("emptyDrop")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty.setMinimumHeight(160)
+        self.empty.setMinimumHeight(140)
 
     def set_tiles(self, tiles: list[ChapterTile]) -> None:
         self.indicator.setParent(None)
@@ -862,47 +834,162 @@ class ChapterList(QWidget):
         self.indicator.hide()
 
 
-class VariablesDialog(QDialog):
-    def __init__(self, ws: "Workspace"):
-        super().__init__(ws)
+class VariablesPanel(QFrame):
+    """In-app machine variables form embedded inside `manual_stack` (zero popup window)."""
+
+    back_requested = Signal()
+    applied = Signal(dict)
+
+    def __init__(self, ws: "Workspace", *, embedded: bool = True):
+        super().__init__()
         self.ws = ws
-        self.setWindowTitle("Maschinendaten")
-        self.setMinimumWidth(560)
+        self._embedded = embedded
+        self.edits: dict[str, QLineEdit] = {}
+        if embedded:
+            self.setObjectName("panel")
+
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 20, 24, 20)
-        lay.addWidget(label("Maschinendaten", "title"))
-        lay.addWidget(label("Diese Angaben ersetzen die Platzhalter {{Name}} in Titelseite, Kopfzeile und "
-                            "Texten. Leere Felder verwenden den grauen Vorschlag.", "subtitle", wrap=True))
-        form = QFormLayout()
-        form.setVerticalSpacing(10)
-        lib = ws.win.lib
-        m = ws.machine
+        lay.setContentsMargins(16 if embedded else 0, 12 if embedded else 0,
+                               16 if embedded else 0, 14 if embedded else 0)
+        lay.setSpacing(10)
+
+        if embedded:
+            head = QHBoxLayout()
+            head.setSpacing(8)
+            head.addWidget(
+                action_button("Zurück", variant="ghost", size="sm",
+                              icon_name="chevron-left", slot=self.back_requested.emit),
+                0, Qt.AlignmentFlag.AlignVCenter,
+            )
+            head.addWidget(HairlineDivider(Qt.Orientation.Vertical, length=16),
+                           0, Qt.AlignmentFlag.AlignVCenter)
+            head.addWidget(label("Maschinendaten", "panelTitle"), 0, Qt.AlignmentFlag.AlignVCenter)
+            head.addStretch()
+            lay.addLayout(head)
+            lay.addWidget(label(
+                "Diese Angaben ersetzen {{Name}} in Titelseite, Kopfzeile und Texten. "
+                "Leere Felder verwenden den grauen Vorschlag.",
+                "hint", wrap=True,
+            ))
+
+        host = QWidget()
+        body = QVBoxLayout(host)
+        body.setContentsMargins(0, 0, 6 if embedded else 0, 0)
+        body.setSpacing(10)
+        self.form = QFormLayout()
+        self.form.setVerticalSpacing(10)
+        self.form.setHorizontalSpacing(14)
+        if embedded:
+            self.form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+            self.form.setVerticalSpacing(6)
+        body.addLayout(self.form)
+
+        # Inline add-custom-field bar
+        self._custom_row = QFrame()
+        self._custom_row.setObjectName("inlineCreateRow")
+        cr = QHBoxLayout(self._custom_row)
+        cr.setContentsMargins(6, 4, 4, 4)
+        cr.setSpacing(4)
+        self._custom_edit = QLineEdit()
+        self._custom_edit.setPlaceholderText("Feldname (z. B. Spannung) …")
+        self._custom_edit.returnPressed.connect(self._commit_custom)
+        cr.addWidget(self._custom_edit, 1)
+        cr.addWidget(icon_button("check", "Feld anlegen", self._commit_custom, ACCENT, size=14, box=24))
+        cr.addWidget(icon_button("x", "Abbrechen", self._cancel_custom, TEXT_SUBTLE, size=14, box=24))
+        self._custom_row.hide()
+        body.addWidget(self._custom_row)
+
+        body.addWidget(
+            action_button("Eigenes Feld hinzufügen", variant="ghost", size="sm",
+                          icon_name="plus", slot=self._start_custom),
+            0, Qt.AlignmentFlag.AlignLeft,
+        )
+        body.addStretch()
+
+        sc = self._scroll = QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.Shape.NoFrame)
+        sc.setWidget(host)
+        lay.addWidget(sc, 1)
+
+        if embedded:
+            lay.addWidget(HairlineDivider())
+            footer = QHBoxLayout()
+            footer.setSpacing(8)
+            footer.addStretch()
+            footer.addWidget(action_button("Abbrechen", variant="secondary", size="md",
+                                           slot=self.back_requested.emit))
+            footer.addWidget(action_button("Übernehmen", variant="primary", size="md",
+                                           slot=self._apply))
+            lay.addLayout(footer)
+
+    def load_machine(self) -> None:
+        while self.form.rowCount():
+            self.form.removeRow(0)
+        self.edits.clear()
+        self._cancel_custom()
+        m = self.ws.machine
+        if m is None:
+            return
+        lib = self.ws.win.lib
         defaults = lib.default_variables(m.language)
         labels = {v["key"]: v.get("label", v["key"]) for v in lib.variables}
-        self.edits: dict[str, QLineEdit] = {}
         for key in [v["key"] for v in lib.variables] + [k for k in m.variables if k not in labels]:
             e = QLineEdit(m.variables.get(key, ""))
             e.setPlaceholderText(defaults.get(key, ""))
-            form.addRow(labels.get(key, key), e)
+            e.setCursorPosition(0)
+            row_lbl = label(labels.get(key, key), "fieldLabel") if self._embedded else labels.get(key, key)
+            self.form.addRow(row_lbl, e)
             self.edits[key] = e
-        lay.addLayout(form)
-        lay.addWidget(text_button("Eigenes Feld hinzufügen", "plus", "flat", self._add), 0,
-                      Qt.AlignmentFlag.AlignLeft)
-        self.form = form
-        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        bb.accepted.connect(self.accept)
-        bb.rejected.connect(self.reject)
-        lay.addWidget(bb)
+        self._scroll.verticalScrollBar().setValue(0)
 
-    def _add(self) -> None:
-        key, ok = QInputDialog.getText(self, "Eigenes Feld", "Name (ohne Klammern), z. B. Spannung:")
-        if ok and key.strip() and key.strip() not in self.edits:
+    def _start_custom(self) -> None:
+        self._custom_edit.clear()
+        self._custom_row.show()
+        self._custom_edit.setFocus()
+
+    def _cancel_custom(self) -> None:
+        self._custom_edit.clear()
+        self._custom_row.hide()
+
+    def _commit_custom(self) -> None:
+        key = self._custom_edit.text().strip()
+        self._cancel_custom()
+        if key and key not in self.edits:
             e = QLineEdit()
-            self.form.addRow(key.strip(), e)
-            self.edits[key.strip()] = e
+            row_lbl = label(key, "fieldLabel") if self._embedded else key
+            self.form.addRow(row_lbl, e)
+            self.edits[key] = e
+            e.setFocus()
 
     def values(self) -> dict[str, str]:
         return {k: e.text() for k, e in self.edits.items() if e.text()}
+
+    def _apply(self) -> None:
+        self.applied.emit(self.values())
+
+
+class VariablesDialog(BaseDialog):
+    """Standalone modal wrapper around `VariablesPanel` for compatibility."""
+
+    def __init__(self, ws: "Workspace"):
+        super().__init__(
+            ws,
+            title="Maschinendaten",
+            subtitle=("Diese Angaben ersetzen die Platzhalter {{Name}} in Titelseite, Kopfzeile und "
+                      "Texten. Leere Felder verwenden den grauen Vorschlag."),
+            icon_name="edit",
+        )
+        self.setMinimumWidth(560)
+        self.panel = VariablesPanel(ws, embedded=False)
+        self.panel.load_machine()
+        self.edits = self.panel.edits
+        self.body.addWidget(self.panel, 1)
+        self.add_footer_button("Abbrechen", variant="secondary", slot=self.reject)
+        self.add_footer_button("Übernehmen", variant="primary", slot=self.accept)
+
+    def values(self) -> dict[str, str]:
+        return self.panel.values()
 
 
 class ManualPanel(QFrame):
@@ -912,32 +999,40 @@ class ManualPanel(QFrame):
         self.setObjectName("panel")
         self.setMinimumWidth(360)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setContentsMargins(16, 12, 16, 12)
         lay.setSpacing(10)
 
         head = QHBoxLayout()
-        head.addWidget(icon_label("file", ACCENT, 20))
-        head.addWidget(label("Anleitung", "panelTitle"))
+        head.setSpacing(8)
+        head.addWidget(icon_label("file", ACCENT, 17), 0, Qt.AlignmentFlag.AlignVCenter)
+        head.addWidget(label("Anleitung", "panelTitle"), 0, Qt.AlignmentFlag.AlignVCenter)
         self.count_label = label("", "hint")
-        head.addWidget(self.count_label)
+        head.addWidget(self.count_label, 0, Qt.AlignmentFlag.AlignVCenter)
         head.addStretch()
-        head.addWidget(icon_button("sort", "Standard-Reihenfolge herstellen", ws.sort_standard))
-        self.undo_btn = icon_button("undo", "Rückgängig (Strg+Z)", ws.undo)
-        head.addWidget(self.undo_btn)
+        head.addWidget(icon_button("sort", "Standard-Reihenfolge herstellen", ws.sort_standard, size=15, box=28),
+                       0, Qt.AlignmentFlag.AlignVCenter)
+        self.undo_btn = icon_button("undo", shortcut_tip("Rückgängig", "Ctrl+Z"), ws.undo, size=15, box=28)
+        head.addWidget(self.undo_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         lay.addLayout(head)
 
-        # machine data (compact)
+        # Compact machine metadata card (cleanly grouped label + control pairs)
         data = QFrame()
         data.setObjectName("subCard")
-        dl = QGridLayout(data)
-        dl.setContentsMargins(12, 10, 12, 10)
+        data_outer = QVBoxLayout(data)
+        data_outer.setContentsMargins(12, 10, 12, 8)
+        data_outer.setSpacing(8)
+        dl = QGridLayout()
+        dl.setContentsMargins(0, 0, 0, 0)
         dl.setHorizontalSpacing(10)
-        dl.setVerticalSpacing(4)
+        dl.setVerticalSpacing(8)
         self.var_edits: dict[str, QLineEdit] = {}
         for i, (key, text) in enumerate(MAIN_VARIABLES):
             r, c = divmod(i, 2)
-            dl.addWidget(label(text, "fieldLabel"), r * 2, c)
-            if key == "Maschinentyp":   # suggestions = product range of profil-clip.de
+            cell = QVBoxLayout()
+            cell.setContentsMargins(0, 0, 0, 0)
+            cell.setSpacing(3)
+            cell.addWidget(label(text, "fieldLabel"))
+            if key == "Maschinentyp":
                 field = Dropdown()
                 field.setEditable(True)
                 field.setInsertPolicy(Dropdown.InsertPolicy.NoInsert)
@@ -949,9 +1044,12 @@ class ManualPanel(QFrame):
                 field = e = QLineEdit()
             e.textEdited.connect(ws.vars_changed)
             self.var_edits[key] = e
-            dl.addWidget(field, r * 2 + 1, c)
-        more = text_button("Alle Maschinendaten …", "edit", "flat", ws.edit_all_vars)
-        dl.addWidget(more, 4, 0, 1, 2, Qt.AlignmentFlag.AlignLeft)
+            cell.addWidget(field)
+            dl.addLayout(cell, r, c)
+        data_outer.addLayout(dl)
+        more = action_button("Alle Maschinendaten …", variant="ghost", size="sm",
+                             icon_name="edit", slot=ws.edit_all_vars)
+        data_outer.addWidget(more, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addWidget(data)
 
         self.chapters = ChapterList(ws)
@@ -962,7 +1060,7 @@ class ManualPanel(QFrame):
         sc.setWidget(self.chapters)
         lay.addWidget(sc, 1)
 
-        # status
+        # Status & build result actions
         self.issues = label("", None, wrap=True)
         self.issues.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(self.issues)
@@ -975,20 +1073,24 @@ class ManualPanel(QFrame):
         self.status.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(self.status)
         res = QHBoxLayout()
-        self.open_pdf = text_button("PDF-Vorschau", "pdf", "primary", ws.preview_pdf, "#ffffff")
-        self.open_doc = text_button("Word", "word", None, lambda: ws.open_result("docx"), ACCENT)
-        self.open_doc.setToolTip("In Word öffnen")
-        self.open_html = text_button("Im Browser", "globe", None, lambda: ws.open_result("html"), ACCENT)
-        self.open_dir = icon_button("folder", "Ausgabeordner öffnen", lambda: ws.open_result("dir"))
-        self.open_dir.setAccessibleName("Ausgabeordner öffnen")
-        self.log_btn = icon_button("info", "Protokoll ein- oder ausblenden", self._toggle_log)
-        self.log_btn.setAccessibleName("Protokoll ein- oder ausblenden")
+        res.setSpacing(6)
+        self.open_pdf = action_button("PDF-Vorschau", variant="primary", size="sm",
+                                      icon_name="pdf", icon_color=TEXT_ON_ACCENT, slot=ws.preview_pdf)
+        self.open_doc = action_button("Word", variant="secondary", size="sm",
+                                      icon_name="word", icon_color=ACCENT,
+                                      slot=lambda: ws.open_result("docx"), tip="In Word öffnen")
+        self.open_html = action_button("Im Browser", variant="secondary", size="sm",
+                                       icon_name="globe", icon_color=ACCENT,
+                                       slot=lambda: ws.open_result("html"))
+        self.open_dir = icon_button("folder", "Ausgabeordner öffnen", lambda: ws.open_result("dir"), size=15, box=28)
+        self.log_btn = icon_button("info", "Protokoll ein- oder ausblenden", self._toggle_log, size=15, box=28)
         for b in (self.open_pdf, self.open_doc, self.open_html, self.open_dir, self.log_btn):
             b.hide()
             res.addWidget(b)
         res.addStretch()
         lay.addLayout(res)
         self.log = QPlainTextEdit()
+        self.log.setObjectName("codeView")
         self.log.setReadOnly(True)
         self.log.setMaximumHeight(140)
         self.log.hide()
@@ -1032,45 +1134,77 @@ class Workspace(QWidget):
         self.drag = DragController(self)
         self.save_timer = QTimer(self, singleShot=True, interval=400, timeout=self._autosave)
 
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(18, 14, 18, 16)
-        lay.setSpacing(12)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
 
-        # header
-        head = QHBoxLayout()
-        head.setSpacing(10)
-        self.head_badge = badge("machine", ACCENT, 38, 22)
-        head.addWidget(self.head_badge)
-        col = QVBoxLayout()
-        col.setSpacing(0)
-        self.name_edit = QLineEdit()
-        self.name_edit.setObjectName("titleEdit")
+        # Clean unified 40px top bar with open draggable space in the middle
+        self._sidebar_collapsed = False
+        self.header_bar = WindowDragBar()
+        self.header_bar.setObjectName("workspaceHeader")
+        self.header_bar.setFixedHeight(THEME.topbar_height)
+        self._header_layout = QHBoxLayout(self.header_bar)
+        self._header_layout.setContentsMargins(14, 0, 12, 0)
+        self._header_layout.setSpacing(8)
+
+        self.sidebar_open_btn = icon_button(
+            "sidebar", shortcut_tip("Seitenleiste einblenden", "Ctrl+\\"),
+            win.toggle_sidebar, TEXT_SECONDARY, size=15, box=26,
+        )
+        self.sidebar_open_btn.hide()
+        self._header_layout.addWidget(self.sidebar_open_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.head_badge = badge("machine", ACCENT, 24, 13, radius=6)
+        self._header_layout.addWidget(self.head_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.name_edit = InlineTitleEdit(min_width=90, max_width=360)
         self.name_edit.setToolTip("Name der Maschine – zum Ändern klicken")
         self.name_edit.textEdited.connect(self._name_changed)
         self.name_edit.editingFinished.connect(lambda: self.name_edit.setCursorPosition(0))
-        self.name_edit.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        col.addWidget(self.name_edit)
-        self.subtitle = ElidedLabel("", "hint")
-        self.subtitle.setContentsMargins(8, 0, 0, 0)
-        col.addWidget(self.subtitle)
-        head.addLayout(col, 1)
-        head.addWidget(icon_label("globe", MUTED, 16))
-        self.lang_row = QHBoxLayout()
-        self.lang_row.setSpacing(0)
-        self.lang_group = QButtonGroup(self)
-        head.addLayout(self.lang_row)
-        head.addSpacing(10)
-        self.panel_btn = text_button("Panel-HTML erstellen", "monitor", None, self.build_panel)
-        self.panel_btn.setToolTip("Anleitung fürs HMI-Panel (10\" Touch) als HTML-Ordner, alle Sprachen")
-        self.panel_btn.setMinimumHeight(40)
-        head.addWidget(self.panel_btn)
-        self.build_btn = text_button("PDF erstellen", "play", "primary", self.build, "#ffffff")
-        self.build_btn.setMinimumHeight(40)
-        head.addWidget(self.build_btn)
-        lay.addLayout(head)
+        self._header_layout.addWidget(self.name_edit, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.type_pill = StatusPill("", tone="neutral")
+        self.type_pill.hide()
+        self._header_layout.addWidget(self.type_pill, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        # Open center drag handle for moving/maximizing the window
+        self._header_layout.addStretch(1)
+
+        self.lang_control = SegmentedControl(size="sm")
+        self.lang_control.changed.connect(self.set_language)
+        self._header_layout.addWidget(self.lang_control, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self._header_layout.addWidget(HairlineDivider(Qt.Orientation.Vertical, length=16),
+                                      0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.panel_btn = action_button(
+            "Panel-HTML", variant="secondary", size="sm", icon_name="monitor",
+            slot=self.build_panel,
+            tip="Anleitung fürs HMI-Panel (10\" Touch) als HTML-Ordner, alle Sprachen",
+        )
+        self._header_layout.addWidget(self.panel_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.build_btn = action_button(
+            "PDF erstellen", variant="primary", size="sm",
+            icon_name="play", icon_color=TEXT_ON_ACCENT, slot=self.build,
+            tip=shortcut_tip("Anleitung als Word & PDF erzeugen", "Ctrl+B"),
+        )
+        self._header_layout.addWidget(self.build_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        outer.addWidget(self.header_bar)
+
+        # Update notification banner sits flush beneath the top bar (never colliding with traffic lights)
+        self.update_banner = UpdateBanner(win)
+        outer.addWidget(self.update_banner)
+
+        # Main workspace canvas
+        body_host = QWidget()
+        body_host.setObjectName("workspaceBody")
+        lay = QVBoxLayout(body_host)
+        lay.setContentsMargins(14, 12, 14, 14)
+        lay.setSpacing(10)
 
         self.body = QSplitter(Qt.Orientation.Horizontal)
-        self.body.setHandleWidth(14)
+        self.body.setHandleWidth(12)
         self.body.setChildrenCollapsible(False)
         self.library = LibraryPanel(self)
         self.manual = ManualPanel(self)
@@ -1078,27 +1212,53 @@ class Workspace(QWidget):
         self.module_editor.back_requested.connect(self.close_module_editor)
         self.module_editor.saved.connect(self.reload_library)
         self.module_editor.history_requested.connect(self.show_revision_history)
+        self.import_panel = ImportPanel(win.lib, self, embedded=True)
+        self.import_panel.back_requested.connect(self.close_import_panel)
+        self.import_panel.imported.connect(self._on_imported)
         self.library_stack = QStackedWidget()
         self.library_stack.addWidget(self.library)
         self.library_stack.addWidget(self.module_editor)
+        self.library_stack.addWidget(self.import_panel)
+
+        self.variables_panel = VariablesPanel(self, embedded=True)
+        self.variables_panel.back_requested.connect(self.close_variables_panel)
+        self.variables_panel.applied.connect(self._apply_variables)
+        self.manual_stack = QStackedWidget()
+        self.manual_stack.addWidget(self.manual)
+        self.manual_stack.addWidget(self.variables_panel)
+
         self.body.addWidget(self.library_stack)
-        self.body.addWidget(self.manual)
+        self.body.addWidget(self.manual_stack)
         self.body.setStretchFactor(0, 3)
         self.body.setStretchFactor(1, 2)
         lay.addWidget(self.body, 1)
+        outer.addWidget(body_host, 1)
 
         undo = QAction(self)
         undo.setShortcut(QKeySequence.StandardKey.Undo)
         undo.triggered.connect(self.undo)
         self.addAction(undo)
-        cancel = QAction(self)
-        cancel.setShortcut(QKeySequence(Qt.Key.Key_Escape))
-        cancel.triggered.connect(lambda: self.drag.end(None))
-        self.addAction(cancel)
         build = QAction(self)
         build.setShortcut(QKeySequence("Ctrl+B"))
         build.triggered.connect(self.build)
         self.addAction(build)
+
+    def _handle_escape(self) -> None:
+        if self.drag.active:
+            self.drag.end(None)
+        elif self.library_stack.currentWidget() is self.import_panel:
+            self.close_import_panel()
+        elif self.manual_stack.currentWidget() is self.variables_panel:
+            self.close_variables_panel()
+
+    def set_sidebar_collapsed(self, collapsed: bool) -> None:
+        self._sidebar_collapsed = collapsed
+        self.sidebar_open_btn.setVisible(collapsed)
+        self.sync_chrome_inset()
+
+    def sync_chrome_inset(self) -> None:
+        inset = mac_left_inset(self.win) if self._sidebar_collapsed else 0
+        self._header_layout.setContentsMargins(inset or 14, 0, 12, 0)
 
     @property
     def lang(self) -> str:
@@ -1113,10 +1273,10 @@ class Workspace(QWidget):
         self.history = []
         self.last_result = None
         enabled = machine is not None
-        for w in (self.name_edit, self.build_btn, self.panel_btn, self.manual, self.library):
+        for w in (self.name_edit, self.build_btn, self.panel_btn, self.manual, self.library, self.lang_control):
             w.setEnabled(enabled)
         self.name_edit.setText(machine.name if machine else "Keine Maschine gewählt")
-        self.name_edit.setCursorPosition(0)   # long names: show the beginning
+        self.name_edit.setCursorPosition(0)
         self.name_edit.setToolTip(machine.name if machine else "")
         self._build_lang_buttons()
         for key, e in self.manual.var_edits.items():
@@ -1153,8 +1313,23 @@ class Workspace(QWidget):
     def open_module_editor(self, module_id: str) -> None:
         if not self.close_module_editor():
             return
+        self.close_import_panel()
         self.module_editor.open(self.win.lib.modules[module_id], self.lang)
         self.library_stack.setCurrentWidget(self.module_editor)
+
+    def open_import_panel(self, module_id: str | None = None) -> None:
+        if not self.close_module_editor():
+            return
+        self.import_panel.reset(self.win.lib, module_id=module_id)
+        self.library_stack.setCurrentWidget(self.import_panel)
+
+    def close_import_panel(self) -> None:
+        if self.library_stack.currentWidget() is self.import_panel:
+            self.library_stack.setCurrentWidget(self.library)
+
+    def _on_imported(self, _module_id: str) -> None:
+        self.close_import_panel()
+        self.reload_library()
 
     def show_revision_history(self, module_id: str, language: str) -> None:
         editor = self.module_editor
@@ -1174,12 +1349,7 @@ class Workspace(QWidget):
         except Exception as error:
             QMessageBox.warning(self, "Versionsverlauf", f"Die aktuelle Fassung konnte nicht gesichert werden.\n\n{error}")
         self.reload_library()
-        dialog = RevisionDialog(self.win.lib.modules[module_id], language, self)
-        dialog.exec()
-        if dialog.restored:
-            self.reload_library()
-            if editing_module:
-                editor.open(self.win.lib.modules[module_id], language)
+        self.win.open_revision_view(self.win.lib.modules[module_id], language, editing_module=editing_module)
 
     def close_module_editor(self) -> bool:
         if self.library_stack.currentWidget() is self.module_editor:
@@ -1189,21 +1359,16 @@ class Workspace(QWidget):
             self.library_stack.setCurrentWidget(self.library)
         return True
 
+    def close_variables_panel(self) -> None:
+        if self.manual_stack.currentWidget() is self.variables_panel:
+            self.manual_stack.setCurrentWidget(self.manual)
+
     def _build_lang_buttons(self) -> None:
-        clear_layout(self.lang_row)
-        for b in self.lang_group.buttons():
-            self.lang_group.removeButton(b)
         langs = self.win.lib.languages
-        for i, code in enumerate(langs):
-            name = "segFirst" if i == 0 else ("segLast" if i == len(langs) - 1 else "seg")
-            b = text_button(code.upper(), None, name)
-            b.setToolTip(LANG_LABELS.get(code, code))
-            b.setCheckable(True)
-            b.setChecked(self.machine is not None and code == self.machine.language)
-            b.setEnabled(self.machine is not None)
-            b.clicked.connect(lambda _=False, c=code: self.set_language(c))
-            self.lang_group.addButton(b)
-            self.lang_row.addWidget(b)
+        items = [(code.upper(), code, LANG_LABELS.get(code, code)) for code in langs]
+        current = self.machine.language if self.machine is not None else None
+        self.lang_control.set_items(items, current)
+        self.lang_control.setEnabled(self.machine is not None)
 
     def refresh(self) -> None:
         """Re-render library tiles, chapter tiles and the status line."""
@@ -1225,15 +1390,25 @@ class Workspace(QWidget):
         self.manual.chapters.set_tiles(tiles)
         self.manual.count_label.setText(f"· {n_chapters} Kapitel" if n_chapters else "")
         self.manual.undo_btn.setEnabled(bool(self.history))
+        self._update_header_meta()
+        self._update_issues()
+
+    def _update_header_meta(self) -> None:
+        m = self.machine
+        lib = self.win.lib
         typ = (m.variables.get("Maschinentyp") or lib.default_variables(self.lang).get("Maschinentyp", "")) if m else ""
         out = Path(self.win.settings.value("output_dir", str(Path.home() / "Documents" / "Anleitungen")))
         try:
             out_txt = "~/" + out.relative_to(Path.home()).as_posix()
         except ValueError:
             out_txt = str(out)
-        self.subtitle.setText(f"{typ} · {LANG_LABELS.get(self.lang, self.lang)} · PDF/Word nach {out_txt}"
-                              if m else "Links eine Maschine wählen oder mit + anlegen")
-        self._update_issues()
+        if m and typ:
+            self.type_pill.setText(typ)
+            self.type_pill.setToolTip(f"{typ} · {LANG_LABELS.get(self.lang, self.lang)} · Ausgabe nach {out_txt}")
+            self.type_pill.show()
+        else:
+            self.type_pill.hide()
+        self.build_btn.setToolTip(shortcut_tip(f"PDF & Word erstellen → {out_txt}", "Ctrl+B"))
 
     def _update_issues(self) -> None:
         m = self.machine
@@ -1280,14 +1455,14 @@ class Workspace(QWidget):
         slot = lib.slot(mod.slot)
         if slot is not None and slot.max == 1:
             same = [x for x in mods if x in lib.modules and lib.modules[x].slot == mod.slot]
-            if same:   # only one variant allowed → replace it in place
+            if same:
                 pos = mods.index(same[0])
                 mods[pos] = mid
                 self._flash(f"„{lib.modules[same[0]].label(self.lang)}“ durch „{mod.label(self.lang)}“ ersetzt.")
                 self._changed()
                 self.refresh()
                 return
-        if idx is None:   # standard position
+        if idx is None:
             si = lib.slot_index(mod.slot)
             idx = len([x for x in mods if x in lib.modules and lib.slot_index(lib.modules[x].slot) <= si])
         mods.insert(idx, mid)
@@ -1312,7 +1487,7 @@ class Workspace(QWidget):
         self._snapshot()
         mid = mods.pop(i)
         mod = self.win.lib.modules.get(mid)
-        self._flash(f"„{mod.label(self.lang) if mod else mid}“ entfernt – Strg+Z macht es rückgängig.")
+        self._flash(f"„{mod.label(self.lang) if mod else mid}“ entfernt. " + shortcut_tip("Rückgängig", "Ctrl+Z"))
         self._changed()
         self.refresh()
 
@@ -1332,6 +1507,8 @@ class Workspace(QWidget):
         self.refresh()
 
     def set_language(self, code: str) -> None:
+        if self.machine is None:
+            return
         self.machine.language = code
         for key, e in self.manual.var_edits.items():
             e.setPlaceholderText(self.win.lib.default_variables(code).get(key, ""))
@@ -1339,23 +1516,31 @@ class Workspace(QWidget):
         self.refresh()
 
     def vars_changed(self, *_):
+        if self.machine is None:
+            return
         for key, e in self.manual.var_edits.items():
             if e.text():
                 self.machine.variables[key] = e.text()
             else:
                 self.machine.variables.pop(key, None)
+        self._update_header_meta()
         self._changed()
 
     def edit_all_vars(self) -> None:
         if self.machine is None:
             return
-        dlg = VariablesDialog(self)
-        if dlg.exec():
-            self.machine.variables = dlg.values()
-            for key, e in self.manual.var_edits.items():
-                e.setText(self.machine.variables.get(key, ""))
-            self._changed()
-            self.refresh()
+        self.variables_panel.load_machine()
+        self.manual_stack.setCurrentWidget(self.variables_panel)
+
+    def _apply_variables(self, values: dict[str, str]) -> None:
+        if self.machine is None:
+            return
+        self.machine.variables = values
+        for key, e in self.manual.var_edits.items():
+            e.setText(self.machine.variables.get(key, ""))
+        self.close_variables_panel()
+        self._changed()
+        self.refresh()
 
     def _name_changed(self, text: str) -> None:
         if self.machine is not None:
@@ -1432,7 +1617,7 @@ class Workspace(QWidget):
     def _done(self, res) -> None:
         self._finish()
         self.last_result = res
-        if hasattr(res, "folder"):  # panel export
+        if hasattr(res, "folder"):
             for i in res.issues:
                 self.manual.log.appendPlainText(str(i))
             warn = [i for i in res.issues if i.level == "warning"]
@@ -1467,12 +1652,8 @@ class Workspace(QWidget):
         path = getattr(self.last_result, "pdf", None)
         if path is None:
             return
-        preview = PdfPreview(path, self.win)
-        if not preview.ready:
-            preview.deleteLater()
+        if not self.win.open_pdf_view(path):
             QMessageBox.warning(self, "PDF-Vorschau", f"Die PDF-Datei konnte nicht angezeigt werden.\n\n{path}")
-            return
-        preview.open()
 
     def open_result(self, what: str) -> None:
         r = self.last_result
@@ -1485,65 +1666,126 @@ class Workspace(QWidget):
 
 # ---------------------------------------------------------------- settings
 
-class SettingsDialog(QDialog):
-    def __init__(self, win: "MainWindow"):
-        super().__init__(win)
+class SettingsView(QWidget):
+    """In-app full-workspace settings view with a unified 40px top bar."""
+
+    back_requested = Signal()
+    saved = Signal()
+    sidebar_toggle_requested = Signal()
+
+    def __init__(self, win: "MainWindow", *, embedded_header: bool = True):
+        super().__init__()
         self.win = win
-        self.setWindowTitle("Einstellungen")
-        self.setMinimumWidth(700)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 20, 24, 20)
-        lay.setSpacing(16)
-        lay.addWidget(label("Einstellungen", "title"))
+        self.new_lib: Library | None = None
+        self._sidebar_collapsed = False
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        self.header_bar = WindowDragBar()
+        self.header_bar.setObjectName("workspaceHeader")
+        self.header_bar.setFixedHeight(THEME.topbar_height)
+        self._hl = QHBoxLayout(self.header_bar)
+        self._hl.setContentsMargins(14, 0, 12, 0)
+        self._hl.setSpacing(8)
+
+        self.sidebar_open_btn = icon_button(
+            "sidebar", shortcut_tip("Seitenleiste einblenden", "Ctrl+\\"),
+            self.sidebar_toggle_requested.emit, TEXT_SECONDARY, size=15, box=26,
+        )
+        self.sidebar_open_btn.hide()
+        self._hl.addWidget(self.sidebar_open_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self._hl.addWidget(
+            action_button("Zurück", variant="ghost", size="sm",
+                          icon_name="chevron-left", slot=self.back_requested.emit),
+            0, Qt.AlignmentFlag.AlignVCenter,
+        )
+        self._hl.addWidget(HairlineDivider(Qt.Orientation.Vertical, length=16),
+                           0, Qt.AlignmentFlag.AlignVCenter)
+        self._hl.addWidget(label("Einstellungen", "panelTitle"), 0, Qt.AlignmentFlag.AlignVCenter)
+        self._hl.addStretch(1)
+        self._hl.addWidget(
+            action_button("Abbrechen", variant="secondary", size="sm", slot=self.back_requested.emit),
+            0, Qt.AlignmentFlag.AlignVCenter,
+        )
+        self._hl.addWidget(
+            action_button("Speichern", variant="primary", size="sm", slot=self.save),
+            0, Qt.AlignmentFlag.AlignVCenter,
+        )
+
+        if embedded_header:
+            outer.addWidget(self.header_bar)
+        else:
+            self.header_bar.hide()
+
+        scroll_host = QWidget()
+        scroll_host.setObjectName("workspaceBody")
+        center = QHBoxLayout(scroll_host)
+        center.setContentsMargins(20 if embedded_header else 0, 18 if embedded_header else 0,
+                                  20 if embedded_header else 0, 20 if embedded_header else 0)
+        if embedded_header:
+            center.addStretch(1)
+
+        col_host = QWidget()
+        if embedded_header:
+            col_host.setMaximumWidth(740)
+            col_host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        col = QVBoxLayout(col_host)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(14)
+
+        # Library & PDF card
+        c_lib, ll = card(padding=(18, 16, 18, 16), spacing=12)
+        ll.addWidget(label("Bibliothek & Ausgabe", "sectionTitle"))
         form = QFormLayout()
-        form.setVerticalSpacing(12)
+        form.setVerticalSpacing(10)
         form.setHorizontalSpacing(16)
-        self.lib_edit = QLineEdit(str(win.lib.root))
+        self.lib_edit = QLineEdit()
         self.lib_edit.setReadOnly(True)
         r1 = QHBoxLayout()
+        r1.setSpacing(6)
         r1.addWidget(self.lib_edit)
-        r1.addWidget(text_button("Ändern …", "folder", None, self._choose_lib))
+        r1.addWidget(action_button("Ändern …", variant="secondary", size="md",
+                                   icon_name="folder", slot=self._choose_lib))
         form.addRow("Bibliothek:", r1)
         form.addRow("", label("Ordner mit allen Bausteinen und Maschinen. Für mehrere Benutzer auf ein "
                               "Netzlaufwerk legen.", "hint", wrap=True))
-        self.out_edit = QLineEdit(win.settings.value("output_dir", str(Path.home() / "Documents" / "Anleitungen")))
+        self.out_edit = QLineEdit()
         r2 = QHBoxLayout()
+        r2.setSpacing(6)
         r2.addWidget(self.out_edit)
-        r2.addWidget(text_button("Ändern …", "folder", None, self._choose_out))
+        r2.addWidget(action_button("Ändern …", variant="secondary", size="md",
+                                   icon_name="folder", slot=self._choose_out))
         form.addRow("Fertige Anleitungen:", r2)
         self.engine = Dropdown()
-        for e in ["auto"] + available_engines():
-            self.engine.addItem(ENGINE_NAMES[e], e)
-        self.engine.setCurrentIndex(max(0, self.engine.findData(win.settings.value("engine", "auto"))))
         form.addRow("Seitenzahlen && PDF mit:", self.engine)
         form.addRow("", label("Inhaltsverzeichnis, Seitenzahlen und PDF erzeugt Microsoft Word oder LibreOffice. "
                               "„Automatisch“ nimmt Word, falls vorhanden.", "hint", wrap=True))
-        lay.addLayout(form)
+        ll.addLayout(form)
+        col.addWidget(c_lib)
 
-        # updates
-        upd = QFrame()
-        upd.setObjectName("subCard")
-        ul = QVBoxLayout(upd)
-        ul.setContentsMargins(16, 14, 16, 14)
-        ul.setSpacing(8)
+        # Updates card
+        c_upd, ul = card(padding=(18, 16, 18, 16), spacing=10)
         row = QHBoxLayout()
-        row.addWidget(label("Updates", "sectionTitle"))
-        row.addSpacing(12)
-        row.addWidget(label(f"installiert: <b>{__version__}</b>"))
+        row.addWidget(label("Updates", "sectionTitle"), 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addSpacing(8)
+        row.addWidget(StatusPill(f"v{__version__}", tone="accent"), 0, Qt.AlignmentFlag.AlignVCenter)
         row.addStretch()
-        self.check_btn = text_button("Jetzt nach Updates suchen", "upload", None, self._check_now)
-        row.addWidget(self.check_btn)
+        self.check_btn = action_button("Nach Updates suchen", variant="secondary", size="sm",
+                                       icon_name="upload", slot=self._check_now)
+        row.addWidget(self.check_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         ul.addLayout(row)
         self.update_result = label("", None, wrap=True)
         self.update_result.setTextFormat(Qt.TextFormat.RichText)
         self.update_result.hide()
         ul.addWidget(self.update_result)
         self.auto_check = QCheckBox("Beim Start automatisch nach Updates suchen")
-        self.auto_check.setChecked(str(win.settings.value("auto_update_check", "true")) == "true")
         ul.addWidget(self.auto_check)
-        ul.addSpacing(4)
+        ul.addSpacing(2)
         ul.addWidget(label("Update-Quelle (nur ändern, wenn nötig):", "fieldLabel"))
-        self.feed_edit = QLineEdit(win.settings.value("update_feed", "") or "")
+        self.feed_edit = QLineEdit()
         self.feed_edit.setPlaceholderText("Standard: Bibliothek/updates, danach GitHub")
         ul.addWidget(self.feed_edit)
         ul.addWidget(label("Ein Ordner (z. B. auf dem Netzlaufwerk) oder eine Web-Adresse, unter der "
@@ -1551,12 +1793,40 @@ class SettingsDialog(QDialog):
         ok, reason = updater.can_self_update()
         if not ok:
             ul.addWidget(label(reason, "hint", wrap=True))
-        lay.addWidget(upd)
-        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        bb.accepted.connect(self._ok)
-        bb.rejected.connect(self.reject)
-        lay.addWidget(bb)
-        self.new_lib: Library | None = None
+        col.addWidget(c_upd)
+        col.addStretch()
+
+        center.addWidget(col_host, 1 if not embedded_header else 10)
+        if embedded_header:
+            center.addStretch(1)
+
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.Shape.NoFrame)
+        sc.setWidget(scroll_host)
+        outer.addWidget(sc, 1)
+        self.load()
+
+    def load(self) -> None:
+        self.new_lib = None
+        self.lib_edit.setText(str(self.win.lib.root))
+        self.out_edit.setText(self.win.settings.value("output_dir", str(Path.home() / "Documents" / "Anleitungen")))
+        self.engine.clear()
+        for e in ["auto"] + available_engines():
+            self.engine.addItem(ENGINE_NAMES[e], e)
+        self.engine.setCurrentIndex(max(0, self.engine.findData(self.win.settings.value("engine", "auto"))))
+        self.auto_check.setChecked(str(self.win.settings.value("auto_update_check", "true")) == "true")
+        self.feed_edit.setText(self.win.settings.value("update_feed", "") or "")
+        self.update_result.hide()
+
+    def set_sidebar_collapsed(self, collapsed: bool) -> None:
+        self._sidebar_collapsed = collapsed
+        self.sidebar_open_btn.setVisible(collapsed)
+        self.sync_chrome_inset()
+
+    def sync_chrome_inset(self) -> None:
+        inset = mac_left_inset(self.window()) if self._sidebar_collapsed else 0
+        self._hl.setContentsMargins(inset or 14, 0, 12, 0)
 
     def _choose_lib(self) -> None:
         d = QFileDialog.getExistingDirectory(self, "Bibliothek wählen", self.lib_edit.text())
@@ -1589,9 +1859,9 @@ class SettingsDialog(QDialog):
         mgr.checked.connect(done)
         mgr.check(silent=False)
 
-    def _ok(self) -> None:
+    def save(self) -> bool:
         if self.new_lib is not None and not self.win.workspace.close_module_editor():
-            return
+            return False
         s = self.win.settings
         s.setValue("update_feed", self.feed_edit.text().strip())
         s.setValue("auto_update_check", "true" if self.auto_check.isChecked() else "false")
@@ -1602,7 +1872,29 @@ class SettingsDialog(QDialog):
             self.win.set_library(self.new_lib)
         else:
             self.win.workspace.refresh()
-        self.accept()
+        self.saved.emit()
+        return True
+
+
+class SettingsDialog(BaseDialog):
+    """Standalone modal wrapper around `SettingsView` for compatibility."""
+
+    def __init__(self, win: "MainWindow"):
+        super().__init__(
+            win,
+            title="Einstellungen",
+            subtitle="Bibliothek, Ausgabeordner und automatische Updates konfigurieren.",
+            icon_name="settings",
+        )
+        self.setMinimumWidth(680)
+        self.view = SettingsView(win, embedded_header=False)
+        self.body.addWidget(self.view, 1)
+        self.add_footer_button("Abbrechen", variant="secondary", slot=self.reject)
+        self.add_footer_button("Speichern", variant="primary", slot=self._ok)
+
+    def _ok(self) -> None:
+        if self.view.save():
+            self.accept()
 
 
 # ---------------------------------------------------------------- window
@@ -1615,45 +1907,146 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Clipbook")
         self.resize(1480, 900)
         self.setMinimumSize(980, 640)
+        install_window_chrome_hook(self, on_chrome_changed=self._sync_chrome_insets)
+
         root = QWidget()
         root.setObjectName("page")
-        outer = QVBoxLayout(root)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-        self.update_banner = UpdateBanner(self)
-        outer.addWidget(self.update_banner)
-        rl = QHBoxLayout()
+        rl = QHBoxLayout(root)
         rl.setContentsMargins(0, 0, 0, 0)
         rl.setSpacing(0)
-        outer.addLayout(rl, 1)
+
         self.workspace = Workspace(self)
+        self.update_banner = self.workspace.update_banner
+        self.pdf_view = PdfPreviewView(self)
+        self.pdf_view.back_requested.connect(self.show_workspace)
+        self.pdf_view.sidebar_toggle_requested.connect(self.toggle_sidebar)
+
+        self._revision_editing_module = False
+        self.revision_view = RevisionPanel(self, embedded_header=True)
+        self.revision_view.back_requested.connect(self.show_workspace)
+        self.revision_view.restored_changed.connect(self._on_revision_restored)
+        self.revision_view.sidebar_toggle_requested.connect(self.toggle_sidebar)
+
+        self.settings_view = SettingsView(self, embedded_header=True)
+        self.settings_view.back_requested.connect(self.show_workspace)
+        self.settings_view.saved.connect(self.show_workspace)
+        self.settings_view.sidebar_toggle_requested.connect(self.toggle_sidebar)
+
+        self.view_stack = QStackedWidget()
+        self.view_stack.addWidget(self.workspace)
+        self.view_stack.addWidget(self.pdf_view)
+        self.view_stack.addWidget(self.revision_view)
+        self.view_stack.addWidget(self.settings_view)
+        self._stacked_views = (self.workspace, self.pdf_view, self.revision_view, self.settings_view)
+
         self.machines = MachinesPanel(self)
         self.machines.selected.connect(self.open_machine)
-        self.split = QSplitter(Qt.Orientation.Horizontal)
+
+        self.split = HairlineSplitter(
+            Qt.Orientation.Horizontal,
+            left_bg=BG_SIDEBAR,
+            right_bg=BG_CANVAS,
+            top_right_bg=BG_SURFACE,
+            topbar_height=THEME.topbar_height,
+        )
         self.split.setObjectName("mainSplit")
-        self.split.setHandleWidth(5)
         self.split.setChildrenCollapsible(False)
         self.split.addWidget(self.machines)
-        self.split.addWidget(self.workspace)
+        self.split.addWidget(self.view_stack)
         self.split.setStretchFactor(1, 1)
-        self.split.setSizes([260, 1220])
+        self.split.setSizes([THEME.sidebar_default_width, 1220])
         rl.addWidget(self.split)
         self.setCentralWidget(root)
-        # remember panel widths
+
+        self._saved_sidebar_width = THEME.sidebar_default_width
+        toggle_action = QAction(self)
+        toggle_action.setShortcut(QKeySequence("Ctrl+\\"))
+        toggle_action.triggered.connect(self.toggle_sidebar)
+        self.addAction(toggle_action)
+
+        esc_action = QAction(self)
+        esc_action.setShortcut(QKeySequence(Qt.Key.Key_Escape))
+        esc_action.triggered.connect(self._handle_window_escape)
+        self.addAction(esc_action)
+
+        # Remember panel widths
         for key, sp in (("split_main", self.split), ("split_body", self.workspace.body)):
             state = self.settings.value(key)
             if state is not None:
                 sp.restoreState(state)
             sp.splitterMoved.connect(lambda *_, k=key, sp=sp: self.settings.setValue(k, sp.saveState()))
+
         self._open_initial()
+        self.workspace.setFocus()
         self._word_files: dict[Path, tuple[int, int, int]] = {}
         self._word_timer = QTimer(self, interval=2000, timeout=self._capture_word_versions)
         self._capture_word_versions()
         self._word_timer.start()
         self.updates = UpdateManager(self)
         self.updates.available.connect(self.update_banner.show_release)
-        if updater.is_frozen():          # the development version is updated with git
+        if updater.is_frozen():
             self.updates.start()
+
+    def _handle_window_escape(self) -> None:
+        if self.machines.create_row.isVisible():
+            self.machines._cancel_new_machine()
+        elif self.view_stack.currentWidget() is not self.workspace:
+            self.show_workspace()
+        else:
+            self.workspace._handle_escape()
+
+    def show_workspace(self) -> None:
+        if self.view_stack.currentWidget() is self.pdf_view:
+            self.pdf_view.unload()
+        self.view_stack.setCurrentWidget(self.workspace)
+        self.machines.set_settings_active(False)
+
+    def toggle_settings(self) -> None:
+        if self.view_stack.currentWidget() is self.settings_view:
+            self.show_workspace()
+        else:
+            self.open_settings()
+
+    def open_settings(self) -> None:
+        self.settings_view.load()
+        self.view_stack.setCurrentWidget(self.settings_view)
+        self.machines.set_settings_active(True)
+
+    def open_pdf_view(self, path: Path) -> bool:
+        if not self.pdf_view.load_pdf(path):
+            return False
+        self.view_stack.setCurrentWidget(self.pdf_view)
+        self.machines.set_settings_active(False)
+        return True
+
+    def open_revision_view(self, module: Module, language: str, *, editing_module: bool = False) -> None:
+        self._revision_editing_module = editing_module
+        self.revision_view.open(module, language)
+        self.view_stack.setCurrentWidget(self.revision_view)
+        self.machines.set_settings_active(False)
+
+    def _on_revision_restored(self, module_id: str, language: str) -> None:
+        self.workspace.reload_library()
+        if self._revision_editing_module and module_id in self.lib.modules:
+            self.workspace.module_editor.open(self.lib.modules[module_id], language)
+
+    def _sync_chrome_insets(self) -> None:
+        self.machines.sync_chrome_inset()
+        for view in self._stacked_views:
+            view.sync_chrome_inset()
+
+    def toggle_sidebar(self) -> None:
+        if self.machines.isVisible():
+            self._saved_sidebar_width = max(self.machines.width(), THEME.sidebar_min_width)
+            self.machines.hide()
+            for view in self._stacked_views:
+                view.set_sidebar_collapsed(True)
+        else:
+            self.machines.show()
+            for view in self._stacked_views:
+                view.set_sidebar_collapsed(False)
+            total = max(self.split.width(), self._saved_sidebar_width + 400)
+            self.split.setSizes([self._saved_sidebar_width, total - self._saved_sidebar_width])
 
     def _capture_word_versions(self) -> None:
         if self.workspace.thread is not None or QApplication.activeModalWidget() is not None:
@@ -1670,8 +2063,6 @@ class MainWindow(QMainWindow):
                         changed_paths.add(path)
                     signatures[path] = signature
                 except Exception:
-                    # An in-progress Word save may temporarily be missing or be an incomplete ZIP.
-                    # Keep the previous snapshot and retry on the next poll.
                     logging.getLogger(__name__).debug("Word-Version konnte nicht erfasst werden: %s", path, exc_info=True)
         self._word_files = signatures
         if changed_paths:
@@ -1688,6 +2079,9 @@ class MainWindow(QMainWindow):
         self.open_machine(Machine.load(target) if target else None)
 
     def open_machine(self, machine: Machine | None) -> None:
+        self.show_workspace()
+        self.workspace.close_import_panel()
+        self.workspace.close_variables_panel()
         self.lib.reload_modules()
         self.workspace.load(machine)
         self.machines.refresh(machine.path if machine else None)

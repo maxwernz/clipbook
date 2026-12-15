@@ -8,12 +8,14 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal
-from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QHBoxLayout, QLabel, QMessageBox,
-                               QProgressBar, QPushButton, QTextBrowser, QVBoxLayout)
+from PySide6.QtWidgets import (
+    QApplication, QFrame, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QPushButton, QTextBrowser,
+)
 
 from .. import __version__, updater
-from .icons import icon, pixmap
-from .style import ACCENT, ERROR, MUTED
+from .components import BaseDialog, label
+from .icons import pixmap
+from .theme import ERROR, MUTED, TEXT_ON_ACCENT
 
 log = logging.getLogger("clipbook.update")
 CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000      # every 6 hours while the app is open
@@ -76,7 +78,7 @@ class UpdateManager(QObject):
 
 
 class UpdateBanner(QFrame):
-    """Slim bar at the top of the window: 'Version x is available'."""
+    """Slim bar beneath the top bar: 'Version x is available'."""
 
     def __init__(self, win):
         super().__init__()
@@ -84,10 +86,10 @@ class UpdateBanner(QFrame):
         self.release = None
         self.setObjectName("updateBanner")
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(16, 8, 10, 8)
+        lay.setContentsMargins(16, 7, 10, 7)
         lay.setSpacing(10)
         ic = QLabel()
-        ic.setPixmap(pixmap("upload", "#ffffff", 18))
+        ic.setPixmap(pixmap("upload", TEXT_ON_ACCENT, 16))
         lay.addWidget(ic)
         self.text = QLabel()
         self.text.setObjectName("bannerText")
@@ -147,59 +149,44 @@ class _DownloadWorker(QObject):
             self.failed.emit(f"Download fehlgeschlagen: {e}")
 
 
-class UpdateDialog(QDialog):
+class UpdateDialog(BaseDialog):
     def __init__(self, win, rel):
-        super().__init__(win)
+        sub = f"Installiert ist {__version__}" + (f" · erschienen am {rel.released}" if rel.released else "")
+        super().__init__(
+            win,
+            title=f"Version {rel.version}",
+            subtitle=sub,
+            window_title="Update",
+            icon_name="upload",
+        )
         self.win = win
         self.rel = rel
         self.thread: QThread | None = None
-        self.setWindowTitle("Update")
         self.setMinimumWidth(560)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 20, 24, 18)
-        lay.setSpacing(12)
-        head = QHBoxLayout()
-        logo = QLabel()
-        logo.setPixmap(pixmap("upload", ACCENT, 28))
-        head.addWidget(logo)
-        col = QVBoxLayout()
-        col.setSpacing(2)
-        t = QLabel(f"Version {rel.version}")
-        t.setObjectName("title")
-        col.addWidget(t)
-        sub = QLabel(f"Installiert ist {__version__}" + (f" · erschienen am {rel.released}" if rel.released else ""))
-        sub.setObjectName("subtitle")
-        col.addWidget(sub)
-        head.addLayout(col, 1)
-        lay.addLayout(head)
+
         notes = QTextBrowser()
         notes.setOpenExternalLinks(True)
         notes.setMarkdown(rel.notes or "_Keine Beschreibung vorhanden._")
         notes.setMinimumHeight(160)
-        lay.addWidget(notes, 1)
+        self.body.addWidget(notes, 1)
+
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
         self.progress.hide()
-        lay.addWidget(self.progress)
-        self.status = QLabel("")
-        self.status.setObjectName("hint")
-        self.status.setWordWrap(True)
-        lay.addWidget(self.status)
+        self.body.addWidget(self.progress)
+
+        self.status = label("", "hint", wrap=True)
+        self.body.addWidget(self.status)
+
         ok, reason = updater.can_self_update()
         if not ok:
             self.status.setText(f"<span style='color:{ERROR}'>{reason}</span>")
-        row = QHBoxLayout()
-        row.addStretch()
-        self.cancel_btn = QPushButton("Später")
-        self.cancel_btn.clicked.connect(self._cancel)
-        self.go_btn = QPushButton("Herunterladen und installieren")
-        self.go_btn.setObjectName("primary")
-        self.go_btn.setIcon(icon("upload", "#ffffff"))
-        self.go_btn.setEnabled(ok)
-        self.go_btn.clicked.connect(self._start)
-        row.addWidget(self.cancel_btn)
-        row.addWidget(self.go_btn)
-        lay.addLayout(row)
+
+        self.cancel_btn = self.add_footer_button("Später", variant="secondary", slot=self._cancel)
+        self.go_btn = self.add_footer_button(
+            "Herunterladen und installieren", variant="primary",
+            icon_name="upload", slot=self._start, enabled=ok,
+        )
 
     def _start(self) -> None:
         ws = self.win.workspace

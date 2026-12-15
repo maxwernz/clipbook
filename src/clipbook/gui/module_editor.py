@@ -5,13 +5,12 @@ from pathlib import Path
 
 from PySide6.QtCore import QEventLoop, QObject, QTimer, Qt, Signal, Slot
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMessageBox, QVBoxLayout
 
 from ..library import Module
 from ..module_revision import ModuleRevision
 from .common import open_module_in_word
-from .icons import icon
-from .style import Dropdown
+from .components import Dropdown, HairlineDivider, action_button
 
 EDITOR_ASSETS = Path(__file__).resolve().parents[3] / "word-editor" / "dist"
 
@@ -80,13 +79,15 @@ class ModuleEditor(QFrame):
         self.layout_root = QVBoxLayout(self)
         self.layout_root.setContentsMargins(16, 14, 16, 14)
         self.layout_root.setSpacing(10)
+
         head = QHBoxLayout()
-        back = QPushButton(icon("chevron-left"), "Zurück zur Bibliothek")
-        back.clicked.connect(self.back_requested)
+        head.setSpacing(8)
+        back = action_button("Zurück zur Bibliothek", variant="ghost", size="sm",
+                             icon_name="chevron-left", slot=self.back_requested)
         head.addWidget(back)
         head.addStretch()
-        self.history_button = QPushButton("Verlauf")
-        self.history_button.clicked.connect(self._show_history)
+        self.history_button = action_button("Verlauf", variant="secondary", size="sm",
+                                            icon_name="history", slot=self._show_history)
         head.addWidget(self.history_button)
         self.language = Dropdown()
         self.language.setAccessibleName("Sprache des Bausteins")
@@ -98,25 +99,26 @@ class ModuleEditor(QFrame):
         self.title.setObjectName("panelTitle")
         self.title.setWordWrap(True)
         self.layout_root.addWidget(self.title)
+
         self.status = QLabel()
         self.status.setObjectName("hint")
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.layout_root.addStretch(1)
         self.layout_root.addWidget(self.status)
+        self.layout_root.addWidget(HairlineDivider())
 
         actions = QHBoxLayout()
-        self.external = QPushButton(icon("word"), "In Word öffnen")
-        self.external.clicked.connect(self._open_word)
+        actions.setSpacing(8)
+        self.external = action_button("In Word öffnen", variant="secondary", size="md",
+                                      icon_name="word", slot=self._open_word)
         actions.addWidget(self.external)
-        reload_button = QPushButton("Neu laden")
-        reload_button.clicked.connect(self._reload)
+        reload_button = action_button("Neu laden", variant="ghost", size="md",
+                                      icon_name="refresh", slot=self._reload)
         actions.addWidget(reload_button)
         actions.addStretch()
-        self.save_button = QPushButton("Speichern")
-        self.save_button.setObjectName("primary")
+        self.save_button = action_button("Speichern", variant="primary", size="md", slot=self.save)
         self.save_button.setEnabled(False)
-        self.save_button.clicked.connect(self.save)
         actions.addWidget(self.save_button)
         self.layout_root.addLayout(actions)
 

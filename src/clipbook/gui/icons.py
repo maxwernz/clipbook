@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import math
 
 from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
-import math
+from .theme import DEFAULT_SLOT_COLOR, SLOT_COLORS, TEXT_SECONDARY, TEXT_SUBTLE
 
 
 def _gear(teeth: int = 8, r_out: float = 10.2, r_in: float = 7.6, hole: float = 3.0) -> str:
@@ -52,15 +53,19 @@ PATHS = {
     "edit": '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
     "sort": '<path d="M8 4v16M4 8l4-4 4 4M16 20V4M12 16l4 4 4-4"/>',
     "undo": '<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
+    "history": '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>',
     "chevron-right": '<path d="M9 6l6 6-6 6"/>',
     "chevron-left": '<path d="M15 6l-6 6 6 6"/>',
     "chevron-down": '<path d="M6 9l6 6 6-6"/>',
+    "chevron-up": '<path d="M6 15l6-6 6 6"/>',
     "external": '<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
     "dots": ''.join(f'<circle cx="{x}" cy="12" r="1.5" fill="{{c}}" stroke="none"/>' for x in (5, 12, 19)),
     "globe": '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
     "table": '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10"/>',
     "layers": '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
     "info": '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/>',
+    "sidebar": '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/>',
+    "refresh": '<path d="M20 12a8 8 0 1 1-2.3-5.6L20 8.5"/><path d="M20 4v4.5h-4.5"/>',
     # component categories
     "book": '<path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z"/><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19v-3M9 7h6"/>',
     "droplet": '<path d="M12 3s-6 7-6 11a6 6 0 0 0 12 0c0-4-6-11-6-11z"/>',
@@ -74,19 +79,23 @@ PATHS = {
     "puzzle": '<path d="M10 4a2 2 0 1 1 4 0v2h4v4h-2a2 2 0 1 0 0 4h2v4h-4v-2a2 2 0 1 0-4 0v2H6v-4h2a2 2 0 1 0 0-4H6V6h4z"/>',
 }
 
-# look of each place in the manual: (icon, color)
-SLOT_STYLE = {   # colors from the Profil-Clip website palette
-    "general": ("book", "#0160b2"),
-    "dosing": ("droplet", "#319fc0"),
-    "film": ("film", "#014d8e"),
-    "clipper": ("clip", "#e07b39"),
-    "control": ("monitor", "#2b7bb9"),
-    "options": ("sliders", "#6c6c6c"),
-    "service": ("wrench", "#d9534f"),
-    "consumables": ("package", "#3f9142"),
-    "ce": ("shield", "#b8890f"),
+SLOT_ICONS: dict[str, str] = {
+    "general": "book",
+    "dosing": "droplet",
+    "film": "film",
+    "clipper": "clip",
+    "control": "monitor",
+    "options": "sliders",
+    "service": "wrench",
+    "consumables": "package",
+    "ce": "shield",
 }
-DEFAULT_SLOT_STYLE = ("puzzle", "#6c6c6c")
+
+SLOT_STYLE: dict[str, tuple[str, str]] = {
+    slot_id: (icon_name, SLOT_COLORS.get(slot_id, DEFAULT_SLOT_COLOR))
+    for slot_id, icon_name in SLOT_ICONS.items()
+}
+DEFAULT_SLOT_STYLE = ("puzzle", DEFAULT_SLOT_COLOR)
 
 
 def slot_style(slot_id: str) -> tuple[str, str]:
@@ -94,7 +103,7 @@ def slot_style(slot_id: str) -> tuple[str, str]:
 
 
 @lru_cache(maxsize=512)
-def pixmap(name: str, color: str = "#3b4456", size: int = 18, stroke: float = 2.0) -> QPixmap:
+def pixmap(name: str, color: str = TEXT_SECONDARY, size: int = 18, stroke: float = 1.85) -> QPixmap:
     body = PATHS.get(name, PATHS["puzzle"]).replace("{c}", color)
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{color}" '
            f'stroke-width="{stroke}" stroke-linecap="round" stroke-linejoin="round">{body}</svg>')
@@ -109,8 +118,8 @@ def pixmap(name: str, color: str = "#3b4456", size: int = 18, stroke: float = 2.
     return pm
 
 
-def icon(name: str, color: str = "#3b4456", size: int = 18) -> QIcon:
+def icon(name: str, color: str = TEXT_SECONDARY, size: int = 18) -> QIcon:
     ic = QIcon()
     ic.addPixmap(pixmap(name, color, size))
-    ic.addPixmap(pixmap(name, "#a3aab8", size), QIcon.Mode.Disabled)
+    ic.addPixmap(pixmap(name, TEXT_SUBTLE, size), QIcon.Mode.Disabled)
     return ic
