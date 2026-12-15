@@ -34,6 +34,8 @@ Verbindliche Leitlinien für alle GUI-Änderungen in `src/clipbook/gui/`, damit 
 
 ## 4. In-App-Navigation vs. Modale Dialoge
 
+- Für Ansichtswechsel `ViewStack` verwenden. Die ausgehende Ansicht blendet kurz aus, die neue Ansicht nimmt sofort Eingaben an. Bei aktivierter Systemoption „Bewegung reduzieren“ wechseln Ansichten und Seitenleiste ohne Animation.
+- Bausteinaktionen wie das Drei-Punkte-Menü und „Entfernen“ bei Hover und Tastaturfokus einblenden. Den Platz dafür reservieren, damit die Beschriftung beim Einblenden stehen bleibt. Status und Gliederung bleiben sichtbar.
 - **In-App-Views bevorzugen** statt neuer Fenster:
   - Vollflächige Workspace-Views (`MainWindow.view_stack` mit eigener `40px`-Top-Bar + `← Zurück`): **Einstellungen** (`SettingsView`), **PDF-Vorschau** (`PdfPreviewView`), **Versionsverlauf & Diff** (`RevisionPanel`).
   - Panel-interne Views: **Baustein-Editor** (`ModuleEditor`) & **Word-Import** (`ImportPanel`) in `Workspace.library_stack`; **Alle Maschinendaten** (`VariablesPanel`) in `Workspace.manual_stack`.

@@ -21,13 +21,13 @@ import logging
 import traceback
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QPoint, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QKeySequence
+from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QEvent, QObject, QPoint, Qt, QThread, QTimer, QVariantAnimation, Signal
+from PySide6.QtGui import QAction, QColor, QCursor, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QFileDialog, QFormLayout, QFrame,
     QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
     QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
-    QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QToolButton,
+    QScrollArea, QSizePolicy, QSplitter, QToolButton,
     QVBoxLayout, QWidget,
 )
 
@@ -41,9 +41,9 @@ from .chrome import WindowDragBar, install_window_chrome_hook, mac_left_inset
 from .common import app_settings, open_module_in_word, open_path
 from .components import (
     shortcut_tip, BaseDialog, BrandMark, Dropdown, ElidedLabel, EmptyState, HairlineDivider,
-    HairlineSplitter, InlineTitleEdit, PopupMenu, SearchField, SegmentedControl,
-    StatusPill, action_button, badge, card, clear_layout, fmt_date, icon_button,
-    icon_label, label, repolish, sub_card,
+    HairlineSplitter, InlineTitleEdit, PanelSplitter, PopupMenu, SearchField, SegmentedControl,
+    SidebarViewport, StatusPill, ViewStack, action_button, badge, card, clear_layout, fmt_date, icon_button,
+    icon_label, label, motion_enabled, repolish, sub_card,
 )
 from .flow import FlowLayout
 from .icons import icon, slot_style
@@ -181,6 +181,35 @@ class DraggableTile(QFrame):
         self.ws = ws
         self._press: QPoint | None = None
         self._dragging = False
+
+    def _set_hover_action(self, button: QToolButton) -> None:
+        self._action = button
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        button.installEventFilter(self)
+        if menu := button.menu():
+            menu.aboutToShow.connect(lambda: self._set_menu_open(True))
+            menu.aboutToHide.connect(lambda: self._set_menu_open(False))
+
+    def _set_menu_open(self, opened: bool) -> None:
+        self._action.setProperty("menuOpen", opened)
+        repolish(self._action)
+        self._action.update()
+
+    def eventFilter(self, watched, event):
+        if watched is self._action and event.type() == QEvent.Type.Paint:
+            # Keep the icon installed even when a popup takes the mouse grab.
+            # A tile rebuilt under a stationary pointer may never receive Enter.
+            active = (watched.underMouse() or watched.hasFocus() or watched.isDown()
+                      or watched.property("menuOpen") or self.underMouse()
+                      or self.visibleRegion().contains(self.mapFromGlobal(QCursor.pos())))
+            return not active
+        return super().eventFilter(watched, event)
+
+    def event(self, event):
+        if event.type() in (QEvent.Type.HoverEnter, QEvent.Type.HoverLeave):
+            self._action.update()
+        return super().event(event)
 
     def mousePressEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton:
@@ -528,9 +557,10 @@ class LibraryTile(DraggableTile):
             ok = icon_label("check-circle", OK, 16)
             ok.setToolTip("Ist in der Anleitung enthalten")
             top.addWidget(ok, 0, Qt.AlignmentFlag.AlignVCenter)
-        self._more = icon_button("dots", "Baustein-Aktionen", color=TEXT_SUBTLE, size=15, box=24)
+        self._more = icon_button("dots", "Baustein-Aktionen", color=TEXT_SECONDARY, size=15, box=THEME.space_xl)
         self._more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self._more.setMenu(ws.library.module_menu(module, self))
+        self._set_hover_action(self._more)
         top.addWidget(self._more, 0, Qt.AlignmentFlag.AlignVCenter)
         lay.addLayout(top)
         title = ElidedLabel(module.label(lang), "tileTitle", lines=2)
@@ -555,14 +585,6 @@ class LibraryTile(DraggableTile):
             tip.append(module.description)
         tip.append("Ziehen oder doppelklicken zum Hinzufügen")
         self.setToolTip("\n".join(tip))
-
-    def enterEvent(self, event):
-        self._more.setIcon(icon("dots", TEXT_SECONDARY, 15))
-        super().enterEvent(event)
-
-    def leaveEvent(self, event):
-        self._more.setIcon(icon("dots", TEXT_SUBTLE, 15))
-        super().leaveEvent(event)
 
     def drag_payload(self) -> str:
         return self.module.id
@@ -746,7 +768,8 @@ class ChapterTile(DraggableTile):
         self.expand_btn.setEnabled(bool(entries))
         row.addWidget(self.expand_btn)
         self._remove_btn = icon_button("x", "Aus der Anleitung entfernen",
-                                       lambda: ws.remove_index(self.index), TEXT_SUBTLE, size=14, box=24)
+                                       lambda: ws.remove_index(self.index), TEXT_SECONDARY, size=14, box=THEME.space_xl)
+        self._set_hover_action(self._remove_btn)
         row.addWidget(self._remove_btn)
         outer.addLayout(row)
         self.details = label("", "outlineText", wrap=True)
@@ -760,14 +783,6 @@ class ChapterTile(DraggableTile):
         self.details.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.details.setVisible(expanded)
         outer.addWidget(self.details)
-
-    def enterEvent(self, event):
-        self._remove_btn.setIcon(icon("x", TEXT_SECONDARY, 14))
-        super().enterEvent(event)
-
-    def leaveEvent(self, event):
-        self._remove_btn.setIcon(icon("x", TEXT_SUBTLE, 14))
-        super().leaveEvent(event)
 
     def toggle(self) -> None:
         vis = not self.details.isVisible()
@@ -1203,8 +1218,7 @@ class Workspace(QWidget):
         lay.setContentsMargins(14, 12, 14, 14)
         lay.setSpacing(10)
 
-        self.body = QSplitter(Qt.Orientation.Horizontal)
-        self.body.setHandleWidth(12)
+        self.body = PanelSplitter(Qt.Orientation.Horizontal)
         self.body.setChildrenCollapsible(False)
         self.library = LibraryPanel(self)
         self.manual = ManualPanel(self)
@@ -1215,7 +1229,7 @@ class Workspace(QWidget):
         self.import_panel = ImportPanel(win.lib, self, embedded=True)
         self.import_panel.back_requested.connect(self.close_import_panel)
         self.import_panel.imported.connect(self._on_imported)
-        self.library_stack = QStackedWidget()
+        self.library_stack = ViewStack()
         self.library_stack.addWidget(self.library)
         self.library_stack.addWidget(self.module_editor)
         self.library_stack.addWidget(self.import_panel)
@@ -1223,7 +1237,7 @@ class Workspace(QWidget):
         self.variables_panel = VariablesPanel(self, embedded=True)
         self.variables_panel.back_requested.connect(self.close_variables_panel)
         self.variables_panel.applied.connect(self._apply_variables)
-        self.manual_stack = QStackedWidget()
+        self.manual_stack = ViewStack()
         self.manual_stack.addWidget(self.manual)
         self.manual_stack.addWidget(self.variables_panel)
 
@@ -1932,7 +1946,7 @@ class MainWindow(QMainWindow):
         self.settings_view.saved.connect(self.show_workspace)
         self.settings_view.sidebar_toggle_requested.connect(self.toggle_sidebar)
 
-        self.view_stack = QStackedWidget()
+        self.view_stack = ViewStack()
         self.view_stack.addWidget(self.workspace)
         self.view_stack.addWidget(self.pdf_view)
         self.view_stack.addWidget(self.revision_view)
@@ -1951,7 +1965,8 @@ class MainWindow(QMainWindow):
         )
         self.split.setObjectName("mainSplit")
         self.split.setChildrenCollapsible(False)
-        self.split.addWidget(self.machines)
+        self.sidebar = SidebarViewport(self.machines)
+        self.split.addWidget(self.sidebar)
         self.split.addWidget(self.view_stack)
         self.split.setStretchFactor(1, 1)
         self.split.setSizes([THEME.sidebar_default_width, 1220])
@@ -1959,6 +1974,14 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(root)
 
         self._saved_sidebar_width = THEME.sidebar_default_width
+        self._sidebar_collapsed = False
+        self._slide = QVariantAnimation(self)
+        self._slide.setDuration(THEME.sidebar_transition_ms)
+        self._slide.setEasingCurve(QEasingCurve.Type.InOutSine)
+        self._slide.setStartValue(0.0)
+        self._slide.setEndValue(1.0)
+        self._slide.valueChanged.connect(self._slide_frame)
+        self._slide.finished.connect(self._finish_sidebar_slide)
         toggle_action = QAction(self)
         toggle_action.setShortcut(QKeySequence("Ctrl+\\"))
         toggle_action.triggered.connect(self.toggle_sidebar)
@@ -2036,17 +2059,57 @@ class MainWindow(QMainWindow):
             view.sync_chrome_inset()
 
     def toggle_sidebar(self) -> None:
-        if self.machines.isVisible():
-            self._saved_sidebar_width = max(self.machines.width(), THEME.sidebar_min_width)
-            self.machines.hide()
-            for view in self._stacked_views:
-                view.set_sidebar_collapsed(True)
-        else:
-            self.machines.show()
-            for view in self._stacked_views:
-                view.set_sidebar_collapsed(False)
-            total = max(self.split.width(), self._saved_sidebar_width + 400)
-            self.split.setSizes([self._saved_sidebar_width, total - self._saved_sidebar_width])
+        self._sidebar_collapsed = not self._sidebar_collapsed
+        direction = (QAbstractAnimation.Direction.Forward if self._sidebar_collapsed
+                     else QAbstractAnimation.Direction.Backward)
+        self._slide.setDirection(direction)
+        if self._slide.state() == QAbstractAnimation.State.Running:
+            return  # Reverse in place, keeping the current position and easing.
+        if self._sidebar_collapsed:
+            self._saved_sidebar_width = max(self.sidebar.width(), THEME.sidebar_min_width)
+        self.sidebar.slide_width = self._saved_sidebar_width
+        self.sidebar.setMinimumWidth(0)
+        if not self.isVisible() or not motion_enabled():
+            self._finish_sidebar_slide()
+            return
+        self._slide.start()
+        self._slide_frame(self._slide.currentValue())
+
+    def _slide_frame(self, progress: float) -> None:
+        handle = self.split.handleWidth()
+        span = round((self._saved_sidebar_width + handle) * (1 - progress))
+        self.sidebar.setVisible(span > 0)
+        if span:
+            self._set_sidebar_width(span - handle)
+        # Keep the title clear of the traffic lights without jumping when
+        # the sidebar toggle transfers from the sidebar to the workspace.
+        view = self.view_stack.currentWidget()
+        layout = view.header_bar.layout()
+        offset = self.view_stack.x()
+        inset = mac_left_inset(self) or THEME.header_padding
+        button = view.sidebar_open_btn
+        show_button = offset <= inset
+        button.setVisible(show_button)
+        remaining = inset - offset
+        if not show_button:
+            remaining += button.width() + layout.spacing()
+        left = remaining if show_button else max(THEME.header_padding, remaining)
+        layout.setContentsMargins(left, 0, THEME.space_md, 0)
+        layout.activate()
+
+    def _set_sidebar_width(self, width: int) -> None:
+        available = self.split.width() - self.split.handleWidth()
+        self.split.setSizes([max(1, width), max(1, available - width)])
+
+    def _finish_sidebar_slide(self) -> None:
+        self.sidebar.setVisible(not self._sidebar_collapsed)
+        self.sidebar.slide_width = 0
+        self.sidebar.setMinimumWidth(THEME.sidebar_min_width)
+        if not self._sidebar_collapsed:
+            self._set_sidebar_width(self._saved_sidebar_width)
+            self.sidebar.layout_panel()
+        for view in self._stacked_views:
+            view.set_sidebar_collapsed(self._sidebar_collapsed)
 
     def _capture_word_versions(self) -> None:
         if self.workspace.thread is not None or QApplication.activeModalWidget() is not None:

@@ -76,13 +76,13 @@ def test_offscreen_smoke_main_window_and_dialogs(tmp_path):
     os.environ["CLIPBOOK_SETTINGS"] = "ClipbookStyleTest"
 
     from PySide6.QtCore import Qt
-    from PySide6.QtTest import QTest
+    from PySide6.QtTest import QSignalSpy, QTest
     from PySide6.QtWidgets import QApplication, QLabel
     from docx import Document
 
     from clipbook.gui import style
     from clipbook.gui.import_dialog import ImportDialog
-    from clipbook.gui.main_window import MainWindow, SettingsDialog, VariablesDialog
+    from clipbook.gui.main_window import LibraryTile, MainWindow, SettingsDialog, VariablesDialog
     from clipbook.gui.module_dialog import ModuleDialog
     from clipbook.gui.revision_dialog import RevisionDialog
     from clipbook.library import Library, Machine
@@ -134,16 +134,39 @@ def test_offscreen_smoke_main_window_and_dialogs(tmp_path):
     assert title.text() == "Clipbook"
     assert all(item.pixmap().isNull() for item in win.machines.header_bar.findChildren(QLabel))
 
+    # The first hover reveals the action. Its glyph survives the popup taking focus.
+    tile = win.workspace.library.findChild(LibraryTile)
+    more = tile._more
+    QTest.mouseMove(win.machines)
+    idle = more.grab().toImage()
+    QTest.mouseMove(tile)
+    app.processEvents()
+    assert more.grab().toImage() != idle
+    menu = more.menu()
+    menu.popup(more.mapToGlobal(more.rect().bottomLeft()))
+    app.processEvents()
+    QTest.mouseMove(menu)
+    assert menu.isVisible() and not more.icon().isNull()
+    menu.hide()
+    win.activateWindow()
+    QTest.mouseMove(win.machines)
+    app.processEvents()
+    assert more.grab().toImage() == idle
+
     # Sidebar toggle works cleanly
     assert win.machines.isVisible()
     assert not win.workspace.sidebar_open_btn.isVisible()
+    initial_width = win.machines.width()
     win.toggle_sidebar()
-    app.processEvents()
+    if win.machines.isVisible():
+        assert QSignalSpy(win._slide.finished).wait(1000)
     assert not win.machines.isVisible()
     assert win.workspace.sidebar_open_btn.isVisible()
     win.toggle_sidebar()
-    app.processEvents()
-    assert win.machines.isVisible()
+    if win.sidebar.slide_width:
+        assert QSignalSpy(win._slide.finished).wait(1000)
+    assert win.machines.isVisible() and win.sidebar.width() == initial_width
+    assert not win.workspace.sidebar_open_btn.isVisible()
 
     # Top bar & panel header control heights stay aligned to the pixel
     assert win.workspace.lang_control.height() == win.workspace.panel_btn.height() == win.workspace.build_btn.height()

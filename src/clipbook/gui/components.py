@@ -10,12 +10,12 @@ from __future__ import annotations
 import datetime as _dt
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QObject, QRectF, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QKeySequence, QPainter, QPen, QPixmap, QSyntaxHighlighter, QTextCharFormat
 from PySide6.QtWidgets import (
-    QButtonGroup, QComboBox, QDialog, QFileDialog, QFrame,
+    QApplication, QButtonGroup, QComboBox, QDialog, QFileDialog, QFrame,
     QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QSizePolicy, QSplitter,
-    QSplitterHandle, QToolButton, QVBoxLayout, QWidget, QWidgetAction,
+    QSplitterHandle, QStackedWidget, QToolButton, QVBoxLayout, QWidget, QWidgetAction,
 )
 
 from .icons import icon, pixmap
@@ -231,6 +231,57 @@ class _HairlineSplitterHandle(QSplitterHandle):
         painter.end()
 
 
+class _PanelSplitterHandle(QSplitterHandle):
+    """Wide drag target with a short, centered grip."""
+
+    def __init__(self, orientation, parent):
+        super().__init__(orientation, parent)
+        self.setMouseTracking(True)
+        self.setAccessibleName("Breite von Bibliothek und Anleitung ändern")
+
+    def enterEvent(self, event):
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        super().mousePressEvent(event)
+        self.update()
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        pressed = bool(self.mouseGrabber() is self)
+        color = THEME.accent if pressed else THEME.border_hover if self.underMouse() else THEME.border_strong
+        painter.setBrush(QColor(color))
+        horizontal = self.orientation() == Qt.Orientation.Horizontal
+        width = THEME.panel_splitter_grip_width if horizontal else THEME.panel_splitter_grip_length
+        height = THEME.panel_splitter_grip_length if horizontal else THEME.panel_splitter_grip_width
+        grip = QRectF((self.width() - width) / 2, (self.height() - height) / 2, width, height)
+        radius = THEME.panel_splitter_grip_width / 2
+        painter.drawRoundedRect(grip, radius, radius)
+
+
+class PanelSplitter(QSplitter):
+    """Splitter for adjacent cards with an unobtrusive grip."""
+
+    def __init__(self, orientation=Qt.Orientation.Horizontal):
+        super().__init__(orientation)
+        self.setObjectName("panelSplit")
+        self.setHandleWidth(THEME.panel_splitter_hit_width)
+
+    def createHandle(self):
+        return _PanelSplitterHandle(self.orientation(), self)
+
+
 class HairlineSplitter(QSplitter):
     """Horizontal splitter with a razor-thin 1px visual divider and comfortable drag target."""
 
@@ -249,6 +300,81 @@ class HairlineSplitter(QSplitter):
             self.orientation(), self, self._left_bg, self._right_bg,
             self._top_right_bg, self._topbar_height,
         )
+
+
+def motion_enabled() -> bool:
+    hints = QApplication.styleHints()
+    return hints.accessibility().motionPreference() != Qt.MotionPreference.ReducedMotion
+
+
+class _PageFade(QWidget):
+    """Fade out the previous page without applying graphics effects to WebEngine."""
+
+    def __init__(self, parent: QWidget, previous: QPixmap):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setGeometry(parent.rect())
+        self.previous = previous
+        self.animation = QVariantAnimation(self)
+        self.animation.setDuration(THEME.view_transition_ms)
+        self.animation.setEasingCurve(QEasingCurve.Type.InOutSine)
+        self.animation.setStartValue(1.0)
+        self.animation.setEndValue(0.0)
+        self.animation.valueChanged.connect(lambda _: self.update())
+        self.animation.finished.connect(self.hide)
+        self.animation.finished.connect(self.deleteLater)
+        self.show()
+        self.raise_()
+        self.animation.start()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setOpacity(self.animation.currentValue())
+        painter.drawPixmap(0, 0, self.previous)
+        painter.end()
+
+
+class ViewStack(QStackedWidget):
+    """Switch focus immediately and briefly dissolve the outgoing view."""
+
+    def setCurrentWidget(self, page: QWidget) -> None:
+        current = self.currentWidget()
+        if current is page:
+            return
+        # On a quick second switch, continue from the actual blended frame.
+        previous = self.grab() if current and self.isVisible() and motion_enabled() else None
+        self._clear_fade()
+        super().setCurrentWidget(page)
+        if previous is not None and previous.deviceIndependentSize().toSize() == self.size():
+            _PageFade(self, previous)
+
+    def _clear_fade(self) -> None:
+        for overlay in self.findChildren(_PageFade, options=Qt.FindChildOption.FindDirectChildrenOnly):
+            overlay.hide()
+            overlay.deleteLater()
+
+    def resizeEvent(self, event):
+        self._clear_fade()
+        super().resizeEvent(event)
+
+
+class SidebarViewport(QWidget):
+    """Clip the sidebar during a slide so its controls keep their normal widths."""
+
+    def __init__(self, panel: QWidget):
+        super().__init__()
+        self.panel = panel
+        panel.setParent(self)
+        self.setMinimumWidth(THEME.sidebar_min_width)
+        self.slide_width = 0
+
+    def layout_panel(self) -> None:
+        width = max(self.width(), self.slide_width)
+        self.panel.setGeometry(0, 0, width, self.height())
+
+    def resizeEvent(self, event):
+        self.layout_panel()
+        super().resizeEvent(event)
 
 
 class ElidedLabel(QLabel):

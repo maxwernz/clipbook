@@ -89,8 +89,16 @@ class Theme:
     font_caption: int = 12
     font_overline: int = 11
 
+    # Motion
+    view_transition_ms: int = 145
+    sidebar_transition_ms: int = 220
+
     # Layout & control metrics (px)
     topbar_height: int = 40
+    header_padding: int = 14
+    panel_splitter_hit_width: int = 12
+    panel_splitter_grip_length: int = 32
+    panel_splitter_grip_width: int = 3
     sidebar_default_width: int = 264
     sidebar_min_width: int = 212
     btn_height_sm: int = 28

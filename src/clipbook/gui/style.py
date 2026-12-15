@@ -434,6 +434,10 @@ QToolButton#iconButton:hover {{
 QToolButton#iconButton:pressed {{
     background: {t.bg_active};
 }}
+QToolButton#iconButton[menuOpen="true"] {{
+    background: {t.accent_soft};
+    border-color: {t.border_selected};
+}}
 QToolButton#iconButton:disabled {{
     background: transparent;
 }}
@@ -661,6 +665,10 @@ QSplitter::handle {{
 QSplitter::handle:hover {{
     background: {t.border_selected};
     border-radius: 2px;
+}}
+QSplitter#panelSplit::handle, QSplitter#panelSplit::handle:hover {{
+    background: transparent;
+    border: none;
 }}
 QSplitter#mainSplit::handle {{
     background: {t.border};
