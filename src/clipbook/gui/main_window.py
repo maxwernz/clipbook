@@ -155,7 +155,7 @@ def draft_marker(module: Module, size: int = 14) -> QLabel | None:
     if not n:
         return None
     w = icon_label("alert", WARN, size)
-    w.setToolTip(f"Entwurf: {n} Tabellenzeilen (Wartung/Ersatzteile/Störungen) sind automatisch zugeordnet "
+    w.setToolTip(f"Entwurf: {n} Tabellenzeilen (Wartung/Ersatzteile) sind automatisch zugeordnet "
                  "und nicht geprüft. Die Tabellenbearbeitung zeigt die Details.")
     return w
 
@@ -584,14 +584,11 @@ class LibraryTile(DraggableTile):
         lay.addWidget(title)
         lay.addStretch()
         have = module.languages()
-        n_f = len(module.entries("faults"))
         meta = []
         if have:
             meta.append(" ".join(c.upper() for c in have))
         else:
-            meta.append("nur Tabellen")
-        if n_f:
-            meta.append(f"{n_f} Störungen")
+            meta.append("Kein Word-Dokument")
         bottom = QHBoxLayout()
         bottom.setSpacing(4)
         bottom.addWidget(label(" · ".join(meta), "hint"))
@@ -698,8 +695,6 @@ class LibraryPanel(QFrame):
                            lambda: self.ws.add_module(module.id))
         menu.addSeparator()
         menu.addAction(icon("edit"), "Baustein bearbeiten …", lambda: self.ws.open_module_editor(module.id))
-        menu.addAction(icon("table"), "Wartung, Ersatzteile, Störungen bearbeiten …",
-                       lambda: self.edit(module.id))
         lang = self.ws.lang
         have = module.languages()
         if have:
@@ -773,9 +768,6 @@ class ChapterTile(DraggableTile):
             bits.append(f"{len(entries)} Kapitel")
         if subs:
             bits.append(f"{subs} Abschnitte")
-        n_f = len(module.entries("faults"))
-        if n_f:
-            bits.append(f"{n_f} Störungen")
         sub = ElidedLabel(" · ".join(bits), "hint")
         col.addWidget(sub)
         row.addLayout(col, 1)

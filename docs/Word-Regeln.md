@@ -30,26 +30,16 @@ Text, der sich je Maschine ändert, als Platzhalter in doppelten geschweiften Kl
 
 Weitere Platzhalter können im Programm unter „Maschinendaten“ angelegt werden.
 
-## Wartung, Ersatzteile, Störungen
+## Tabellen
 
-Diese Angaben stehen **nicht** im Word-Text, sondern als Tabellen beim Modul
-(im Programm: Modul doppelklicken → Reiter Wartung / Ersatzteile / Störungen).
-Das Programm setzt sie automatisch ans Ende des Modul-Kapitels und baut daraus die
-Gesamtübersichten (Wartungsplan, Verschleißteile, Fehlercode-Liste mit Seitenzahlen).
-
-Soll eine Tabelle an einer bestimmten Stelle im Text stehen, schreibt man dort in eine
-eigene Zeile:
-
-- `{{ABSCHNITT_WARTUNG}}`, `{{ABSCHNITT_ERSATZTEILE}}`, `{{ABSCHNITT_STOERUNGEN}}`: Tabellen dieses Moduls
-- `{{GESAMT_WARTUNGSPLAN}}`, `{{GESAMT_ERSATZTEILE}}`, `{{GESAMT_FEHLERCODES}}`: Übersicht über alle
-  Module der Maschine (steht im Modul „Wartung und Störungen“)
+Wartungsplan, Verschleißteile und Störungen bleiben als normale Tabellen im Word-Dokument.
+Es gibt dafür keine separaten Tabellen im Programm.
 
 ## Übersetzungen
 
 Jede Sprache ist eine eigene Datei im selben Modul (`de.docx`, `en.docx`, `it.docx`).
 Import: „Word-Datei importieren“ → bestehendes Modul → Sprache wählen.
-Die Tabellen (Wartung, Störungen …) werden im Modul-Fenster übersetzt: oben die Sprache umstellen.
-Gelb markierte Zellen sind noch nicht übersetzt.
+Tabellen werden direkt in der jeweiligen Word-Datei übersetzt.
 
 ## Kopf- und Fußzeile
 

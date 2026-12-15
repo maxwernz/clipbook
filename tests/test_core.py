@@ -62,28 +62,26 @@ def lib(tmp_path) -> Library:
 
     clip = lib.new_module("clipper", {"de": "Clipper X"}, "clipper")
     import_file(lib, _module_doc(tmp_path / "c.docx", "9.5", "Clipper X", ["Draht", "Messer"]), clip, "de")
-    clip.data["faults"] = [{"code": 7, "message": {"de": "Drahtvorschub"}, "cause": {"de": "Draht verbogen"},
-                            "remedy": {"de": "Draht kürzen"}}]
     clip.data["maintenance"] = [{"interval_days": 90, "interval": {"de": "3 Monate"},
                                  "task": {"de": "Fetten"}, "parts": {"de": "Schmierpunkte Clipper"}}]
+    # Simulate a library written by the previous importer.
+    legacy = [{"code": 7, "message": {"de": "Drahtvorschub"}, "draft": "Entwurf"}]
+    path = clip.path / "data.yaml"
+    path.write_text(yaml.safe_dump({"faults": legacy}), encoding="utf-8")
     clip.save_data()
+    assert yaml.safe_load(path.read_text(encoding="utf-8"))["faults"] == legacy
 
     def service_extra(doc):
         doc.add_paragraph("{{GESAMT_WARTUNGSPLAN}}")
         doc.add_paragraph("{{GESAMT_FEHLERCODES}}")
+        doc.add_paragraph("Störungen der Grundmaschine", style="Heading 2")
         doc.add_paragraph("{{ABSCHNITT_STOERUNGEN}}")
     svc = lib.new_module("service", {"de": "Wartung"}, "service", "chapters")
     svc.component = {"de": "Grundmaschine"}
     svc.save_meta()
     import_file(lib, _module_doc(tmp_path / "s.docx", "11", "Wartung", [], service_extra), svc, "de")
-    svc.data["faults"] = [{"code": 10, "message": {"de": "Luftdruck"}, "cause": {"de": "Druckluft fehlt"},
-                           "remedy": {"de": "Druck prüfen"}}]
-    svc.save_data()
 
     lib.new_module("option-waage", {"de": "Option Waage"}, "options")
-    w = lib.modules["option-waage"]
-    w.data["faults"] = [{"code": 27, "message": {"de": "Waage"}, "cause": {"de": "x"}, "remedy": {"de": "y"}}]
-    w.save_data()
     lib.reload_modules()
     return lib
 
@@ -156,14 +154,13 @@ def test_build_compose(lib, tmp_path):
     assert "Sicherheit" in texts and "Clipper X" in texts and "Option Waage" in texts
     assert not any(t[:1].isdigit() for t in texts)
     # each component chapter gets its own data sections
-    assert (2, "Wartung") in heads and (2, "Störungen") in heads
+    assert (2, "Wartung") not in heads and not any("Störungen" in t for t in texts)
     xml = ooxml.tostring(doc.element.body)
     assert "{{" not in xml, "all placeholders and markers must be replaced"
     assert "SKT H99" in xml and "ACME" in xml
-    assert "TOC \\o" in xml and "PAGEREF mb_flt_clipper" in xml
-    # overview lists codes of all modules of this machine, sorted
+    assert "TOC \\o" in xml and "PAGEREF mb_flt_clipper" not in xml
     all_text = "\n".join(c.text for t in doc.tables for r in t.rows for c in r.cells)
-    assert "Luftdruck" in all_text and "Drahtvorschub" in all_text and "Waage" in all_text
+    assert "Drahtvorschub" not in all_text and "Fetten" not in all_text
     assert doc.settings.element.find(qn("w:updateFields")) is not None
 
 
@@ -172,31 +169,26 @@ def test_build_other_language_falls_back(lib, tmp_path):
     issues = compose(lib, machine, tmp_path / "en.docx", log=lambda *_: None)
     assert any("keinen Text auf 'en'" in i.message for i in issues)
     xml = ooxml.tostring(Document(str(tmp_path / "en.docx")).element.body)
-    assert "Remedy" in xml and "Translation of the original operating instructions" in xml
+    assert "Translation of the original operating instructions" in xml
 
 
-def test_draft_rows_are_marked(lib, tmp_path):
+def test_old_service_data_is_ignored_and_preserved(lib, tmp_path):
     clip = lib.modules["clipper"]
-    clip.data["faults"][0]["draft"] = "Entwurf: automatisch zugeordnet"
-    clip.save_data()
+    path = clip.path / "data.yaml"
+    old = {"maintenance": [{"task": {"de": "Fetten"}, "draft": "Entwurf"}],
+           "spare_parts": [{"part_no": "123"}]}
+    path.write_text(yaml.safe_dump(old), encoding="utf-8")
     lib.reload_modules()
-    assert lib.modules["clipper"].draft_count() == 1
-    machine = Machine(name="Test", modules=["allgemein", "clipper", "service"], variables={"Maschinentyp": "X"})
-    assert any("nicht geprüft" in i.message for i in lib.validate(machine))
-    out = tmp_path / "draft.docx"
+    clip = lib.modules["clipper"]
+    assert not clip.has_data() and clip.draft_count() == 0
+    clip.save_data()
+    assert yaml.safe_load(path.read_text(encoding="utf-8")) == old
+    machine = Machine(name="Test", modules=["allgemein", "clipper", "service"])
+    assert not any("nicht geprüft" in i.message for i in lib.validate(machine))
+    out = tmp_path / "out.docx"
     compose(lib, machine, out, log=lambda *_: None)
-    doc = Document(str(out))
-    xml = ooxml.tostring(doc.element.body)
-    # once below the module's own fault table, once below the fault overview
-    assert xml.count("ENTWURF:") == 2
-    shaded = [r for t in doc.tables for r in t.rows
-              if any(tc.find(f".//{qn('w:shd')}[@{qn('w:fill')}='FCE4C4']") is not None for tc in r._tr)]
-    assert shaded and all("7" in r.cells[0].text or "Drahtvorschub" in "".join(c.text for c in r.cells)
-                          for r in shaded)
-    # a checked row (no draft text) is printed normally
-    lib.modules["clipper"].data["faults"][0].pop("draft")
-    compose(lib, machine, out, log=lambda *_: None)
-    assert "ENTWURF:" not in ooxml.tostring(Document(str(out)).element.body)
+    xml = ooxml.tostring(Document(str(out)).element.body)
+    assert "Fetten" not in xml and "ENTWURF:" not in xml
 
 
 def test_reimport_archives_old_version(lib, tmp_path):
@@ -210,10 +202,11 @@ def test_reimport_archives_old_version(lib, tmp_path):
 def test_seed_from_legacy(tmp_path):
     from clipbook.seed import seed_from_legacy
     lib = seed_from_legacy(LEGACY, tmp_path / "lib", log=lambda *_: None)
-    assert len(lib.modules["clipper-dcx5s"].entries("faults")) > 5
-    # everything the import assigned automatically is a draft until someone checks it
-    assert all(e.get("draft") for m in lib.modules.values() for s in ("maintenance", "spare_parts", "faults")
-               for e in m.entries(s))
+    assert all(not m.data for m in lib.modules.values())
+    original = Document(str(LEGACY / "Deutsch/Wartung_Störungen/Wartung und Störungen.docx"))
+    imported = Document(str(lib.modules["wartung-stoerungen"].docx_path("de")))
+    assert [[c.text for r in t.rows for c in r.cells] for t in original.tables] == [
+        [c.text for r in t.rows for c in r.cells] for t in imported.tables]
     machine = Machine.load(lib.machines()[0])
     issues = compose(lib, machine, tmp_path / "x.docx", log=lambda *_: None)
     assert not [i for i in issues if i.level == "error"]

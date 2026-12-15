@@ -280,32 +280,6 @@ def add_field(p, instr: str, placeholder: str = "") -> None:
     run_with(fc)
 
 
-_bookmark_id = [9000]
-
-
-def add_bookmark(p, name: str) -> None:
-    _bookmark_id[0] += 1
-    bid = str(_bookmark_id[0])
-    start = OxmlElement("w:bookmarkStart")
-    start.set(qn("w:id"), bid)
-    start.set(qn("w:name"), name)
-    end = OxmlElement("w:bookmarkEnd")
-    end.set(qn("w:id"), bid)
-    pPr = p.find(qn("w:pPr"))
-    if pPr is not None:
-        pPr.addnext(start)
-    else:
-        p.insert(0, start)
-    p.append(end)
-
-
-def bookmark_name(*parts: str) -> str:
-    """Word bookmark names: max 40 chars, letters/digits/underscore, start with letter."""
-    raw = "_".join(parts)
-    raw = re.sub(r"[^A-Za-z0-9_]", "_", raw)
-    return ("mb_" + raw)[:40]
-
-
 def deepcopy(el):
     return copy.deepcopy(el)
 

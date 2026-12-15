@@ -149,7 +149,7 @@ def test_build_panel(lib, tmp_path):
     assert clip["fallback"]["en"] == "de"                                  # no English text yet
     assert "faults" not in data
     assert "Draht leer" not in (folder / "data.js").read_text("utf-8")
-    assert data["maintenance"][0]["component"] == "clipper"
+    assert "maintenance" not in data and "spare_parts" not in data
     assert len(list((folder / "img").iterdir())) == 1
 
     # exporting again replaces the folder; a foreign folder is never deleted

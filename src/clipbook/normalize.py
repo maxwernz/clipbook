@@ -31,8 +31,8 @@ TEXT_HEADING = re.compile(r"^\s*\d+(?:\.\d+)*\.?\s+[^\W\d_]")
 MAX_LEVEL = 4
 
 KNOWN_MARKERS = {
-    "ABSCHNITT_WARTUNG", "ABSCHNITT_ERSATZTEILE", "ABSCHNITT_STOERUNGEN",
-    "GESAMT_WARTUNGSPLAN", "GESAMT_ERSATZTEILE", "GESAMT_FEHLERCODES",
+    "ABSCHNITT_WARTUNG", "ABSCHNITT_ERSATZTEILE",
+    "GESAMT_WARTUNGSPLAN", "GESAMT_ERSATZTEILE",
 }
 
 
@@ -117,6 +117,21 @@ def _numbered_depth(text: str) -> int | None:
 def normalize_document(doc, *, kind: str = "component", title: str = "",
                        watch_terms: list[str] | None = None,
                        known_placeholders: set[str] | None = None) -> NormalizeReport:
+    # Older imports replaced a Word table with two generated sections.
+    # Remove only their markers and the exact accompanying boilerplate.
+    retired = {
+        "GESAMT_FEHLERCODES": "Die Tabelle zeigt alle Störmeldungen dieser Maschine. Ursache und Behebung "
+                              "finden Sie auf der angegebenen Seite im Kapitel der jeweiligen Baugruppe.",
+        "ABSCHNITT_STOERUNGEN": "Störungen der Grundmaschine",
+    }
+    for p in list(ooxml.body_paragraphs(doc.element.body)):
+        match = re.fullmatch(r"\{\{\s*(\w+)(?::[\w-]+)?\s*\}\}", ooxml.para_text(p).strip())
+        if match and match[1] in retired:
+            prev = p.getprevious()
+            if prev is not None and prev.tag == qn("w:p") and ooxml.para_text(prev).strip() == retired[match[1]]:
+                prev.getparent().remove(prev)
+            p.getparent().remove(p)
+
     rep = NormalizeReport()
     body = doc.element.body
     styles = _style_map(doc)

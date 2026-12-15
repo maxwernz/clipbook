@@ -11,9 +11,8 @@ Goal: the operating manual is on the machine's Siemens Unified Comfort Panel (10
    with `?lang=de`. It only includes the modules this machine has.
    - Each module is a tile; its text is split into pages at the headings (H2 of a component module, H1 of a
      multi-chapter module; long chapters again at the next level).
-   - Maintenance and spare parts come from `data.yaml`; their markers become buttons to those pages.
-     Fault data and fault-table markers are omitted. Text and tables written directly in Word remain
-     part of the manual. The panel has no fault lookup or alarm integration.
+   - Service tables are included as ordinary Word content. Previously extracted data is ignored.
+     Text and tables written directly in Word remain part of the manual.
    - Pictures with text boxes, lines and arrows anchored next to them are rebuilt as one SVG in Word's
      positions, so labels scale with the photo. Shapes far away from any picture become text boxes.
    - **Nothing scrolls.** On the panel, each chapter is cut into screens that fit the space the page
@@ -38,7 +37,6 @@ The HMI Help button opens the manual start page; no PLC alarm numbers or mapping
 - **Maintenance / spare parts:** generated from `data.yaml`.
 - **Word modules:** split at headings into small pages, with "Next →" instead of scrolling.
 - **Which content:** set per slot in `library.yaml` (`panel: true/false`).
-- The Word/PDF export retains its fault tables; simplifying the panel does not change it.
 
 ## Rules for the panel
 

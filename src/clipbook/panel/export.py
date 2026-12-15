@@ -109,12 +109,7 @@ def paginate(blocks: list[Block], kind: str, title: str) -> list[dict]:
 
 # ---------------------------------------------------------------- export
 
-MARKER_TARGET = {
-    "ABSCHNITT_WARTUNG": ("maintenance", "#/maintenance"),
-    "ABSCHNITT_ERSATZTEILE": ("spare_parts", "#/parts"),
-    "GESAMT_WARTUNGSPLAN": ("maintenance", "#/maintenance"),
-    "GESAMT_ERSATZTEILE": ("spare_parts", "#/parts"),
-}
+MARKER_TARGET = {}
 
 
 def _module_pages(lib: Library, module: Module, lang: str, values: dict, images: ImageStore,
@@ -233,17 +228,7 @@ def build_panel(lib: Library, machine: Machine, out_dir: Path, log: Log = print)
         "labels": {lang: {k: lib.label(k, lang) for k in ("maintenance", "spare_parts", "interval",
                                                           "task", "parts", "part_no", "description", "module")} for lang in langs},
         "components": components,
-        "maintenance": [], "spare_parts": [],
     }
-    for m in modules:
-        for x in m.entries("maintenance"):
-            data["maintenance"].append({"interval_days": x.get("interval_days") or 0, "component": m.id,
-                                        **({"draft": True} if is_draft(x) else {}),
-                                        **{k: texts(x.get(k)) for k in ("interval", "task", "parts")}})
-        for x in m.entries("spare_parts"):
-            data["spare_parts"].append({"part_no": str(x.get("part_no", "")), "component": m.id,
-                                        **({"draft": True} if is_draft(x) else {}),
-                                        **{k: texts(x.get(k)) for k in ("description", "interval")}})
     (folder / "data.js").write_text("window.MANUAL = " + json.dumps(data, ensure_ascii=False, indent=1) + ";\n",
                                     encoding="utf-8")
     size = sum(f.stat().st_size for f in folder.rglob("*") if f.is_file())

@@ -1,4 +1,4 @@
-"""Assemble a manual: master template + modules + generated tables -> DOCX/PDF."""
+"""Assemble a manual: master template + modules -> DOCX/PDF."""
 
 from __future__ import annotations
 
@@ -17,41 +17,16 @@ from docxcompose.composer import Composer
 
 from . import ooxml
 from .engines import finalize
-from .library import DATA_SECTIONS, Issue, Library, Machine, Module, is_draft, tr
+from .library import Issue, Library, Machine, Module, tr
 from .normalize import normalize_document
-from .tables import make_table, pageref
 from .template import heading_style_ids
 
 Log = Callable[[str], None]
 
-MARKER = re.compile(r"\{\{\s*(ABSCHNITT_WARTUNG|ABSCHNITT_ERSATZTEILE|ABSCHNITT_STOERUNGEN|"
-                    r"AUTO_ABSCHNITTE|GESAMT_WARTUNGSPLAN|GESAMT_ERSATZTEILE|GESAMT_FEHLERCODES)"
+MARKER = re.compile(r"\{\{\s*(ABSCHNITT_WARTUNG|ABSCHNITT_ERSATZTEILE|"
+                    r"AUTO_ABSCHNITTE|GESAMT_WARTUNGSPLAN|GESAMT_ERSATZTEILE)"
                     r"(?::([A-Za-z0-9_\-]+))?\s*\}\}")
-OWN_MARKER = {"ABSCHNITT_WARTUNG": "maintenance", "ABSCHNITT_ERSATZTEILE": "spare_parts",
-              "ABSCHNITT_STOERUNGEN": "faults"}
-# unchecked draft rows (see library.DRAFT_KEY): shaded and explained below the table
-DRAFT_FILL = "FCE4C4"
-DRAFT_NOTE = {"de": "ENTWURF: Die orange markierten Zeilen wurden automatisch zugeordnet und sind nicht geprüft.",
-              "en": "DRAFT: rows marked orange were assigned automatically and have not been checked.",
-              "it": "BOZZA: le righe in arancione sono state assegnate automaticamente e non sono verificate."}
-
-
-def _fills(entries: list[dict]) -> list[str | None]:
-    return [DRAFT_FILL if is_draft(x) else None for x in entries]
-
-
-def _draft_note(lang: str):
-    p = ooxml.make_paragraph(DRAFT_NOTE.get(lang, DRAFT_NOTE["de"]), bold=True, size_half_points=18)
-    for rpr in p.iter(qn("w:rPr")):
-        color = OxmlElement("w:color")
-        color.set(qn("w:val"), "A15C00")
-        rpr.insert(1, color)                    # after <w:b>, before <w:sz>
-    return p
-
-
-SECTION_LABEL = {"maintenance": "maintenance", "spare_parts": "spare_parts", "faults": "faults"}
-
-
+OWN_MARKER = {"ABSCHNITT_WARTUNG": "maintenance", "ABSCHNITT_ERSATZTEILE": "spare_parts"}
 class BuildError(RuntimeError):
     def __init__(self, issues: list[Issue]):
         super().__init__("\n".join(str(i) for i in issues))
@@ -80,7 +55,6 @@ class _Renderer:
         self.doc = doc
         self.modules = [lib.modules[m] for m in machine.modules if m in lib.modules]
         self.heading_ids = heading_style_ids(doc)
-        self.fault_bookmarks: dict[str, str] = {}
         self.untranslated: set[str] = set()
 
     def L(self, key: str) -> str:
@@ -91,92 +65,6 @@ class _Renderer:
         if fallback:
             self.untranslated.add(module.label(self.lang))
         return text
-
-    # one module's own table
-    def own_table(self, module: Module, section: str):
-        e = module.entries(section)
-        if section == "maintenance":
-            e.sort(key=lambda x: x.get("interval_days") or 0)
-            return make_table([self.L("interval"), self.L("task"), self.L("parts")],
-                              [[self.t(x.get("interval"), module), self.t(x.get("task"), module),
-                                self.t(x.get("parts"), module)] for x in e],
-                              [3.5, 5.5, 7.0], row_fills=_fills(e))
-        if section == "spare_parts":
-            return make_table([self.L("part_no"), self.L("description"), self.L("interval")],
-                              [[str(x.get("part_no", "")), self.t(x.get("description"), module),
-                                self.t(x.get("interval"), module)] for x in e],
-                              [3.0, 8.5, 4.5], row_fills=_fills(e))
-        e.sort(key=lambda x: _code_key(x.get("code")))
-        return make_table([self.L("code"), self.L("cause"), self.L("remedy")],
-                          [[f"{x.get('code', '')}\n{self.t(x.get('message'), module)}",
-                            self.t(x.get("cause"), module), self.t(x.get("remedy"), module)]
-                           for x in e],
-                          [4.0, 5.5, 6.5], row_fills=_fills(e))
-
-    def own_sections(self, module: Module, with_heading: bool, only: str | None = None) -> list:
-        out = []
-        for section in DATA_SECTIONS:
-            if only and section != only:
-                continue
-            if not module.entries(section):
-                continue
-            anchor = ooxml.make_paragraph(self.L(SECTION_LABEL[section]) if with_heading else "",
-                                          style_id=self.heading_ids.get(2) if with_heading else None)
-            if section == "faults":
-                bm = ooxml.bookmark_name("flt", module.id)
-                ooxml.add_bookmark(anchor, bm)
-                self.fault_bookmarks[module.id] = bm
-            if with_heading or section == "faults":
-                out.append(anchor)
-            out.append(self.own_table(module, section))
-            if module.draft_count(section):
-                out.append(_draft_note(self.lang))
-            out.append(ooxml.make_paragraph(""))
-        return out
-
-    # overviews across all modules of the machine
-    def overview(self, kind: str) -> list:
-        rows = []                      # (sort key, draft?, cells)
-
-        def fills(rows):
-            return [DRAFT_FILL if d else None for _, d, _ in rows]
-        if kind == "GESAMT_WARTUNGSPLAN":
-            for m in self.modules:
-                for x in m.entries("maintenance"):
-                    rows.append((x.get("interval_days") or 0, is_draft(x), [self.t(x.get("interval"), m), m.component_label(self.lang),
-                                                                self.t(x.get("task"), m), self.t(x.get("parts"), m)]))
-            rows.sort(key=lambda r: r[0])
-            tbl = make_table([self.L("interval"), self.L("module"), self.L("task"), self.L("parts")],
-                             [r for _, _, r in rows], [3.0, 3.5, 4.0, 5.5], row_fills=fills(rows))
-        elif kind == "GESAMT_ERSATZTEILE":
-            for m in self.modules:
-                for x in m.entries("spare_parts"):
-                    rows.append((str(x.get("part_no", "")), is_draft(x), [str(x.get("part_no", "")),
-                                                              self.t(x.get("description"), m),
-                                                              self.t(x.get("interval"), m), m.component_label(self.lang)]))
-            rows.sort(key=lambda r: r[0])
-            tbl = make_table([self.L("part_no"), self.L("description"), self.L("interval"), self.L("module")],
-                             [r for _, _, r in rows], [2.8, 6.0, 3.7, 3.5], row_fills=fills(rows))
-        else:
-            for m in self.modules:
-                for x in m.entries("faults"):
-                    rows.append((_code_key(x.get("code")), is_draft(x), [str(x.get("code", "")), self.t(x.get("message"), m),
-                                                             m.component_label(self.lang),
-                                                             pageref(self.fault_bookmarks.get(m.id))]))
-            rows.sort(key=lambda r: r[0])
-            tbl = make_table([self.L("no"), self.L("message"), self.L("module"), self.L("page")],
-                             [r for _, _, r in rows], [1.5, 8.0, 4.5, 2.0], row_fills=fills(rows))
-        out = [tbl]
-        if any(d for _, d, _ in rows):
-            out.append(_draft_note(self.lang))
-        return out + [ooxml.make_paragraph("")]
-
-
-def _code_key(code) -> tuple:
-    s = str(code or "")
-    m = re.match(r"\d+", s)
-    return (int(m.group()) if m else 10 ** 6, s)
-
 
 # ---------------------------------------------------------------- build
 
@@ -215,32 +103,27 @@ def _empty_doc_like(template: Path):
 
 def _replace_markers(doc, renderer: _Renderer, issues: list[Issue]) -> None:
     body = doc.element.body
-    # pass 1: module sections (creates the bookmarks the overview refers to)
-    # pass 2: overviews
-    for pass_no in (1, 2):
-        for p in list(body.iter(qn("w:p"))):
-            text = ooxml.para_text(p).strip()
-            m = MARKER.fullmatch(text) if text else None
-            if not m:
-                continue
-            kind, mid = m.group(1), m.group(2)
-            is_overview = kind.startswith("GESAMT_")
-            if (pass_no == 1) == is_overview:
-                continue
-            if is_overview:
-                new = renderer.overview(kind)
+    for p in list(body.iter(qn("w:p"))):
+        text = ooxml.para_text(p).strip()
+        m = MARKER.fullmatch(text) if text else None
+        if not m:
+            continue
+        kind, mid = m.group(1), m.group(2)
+        is_overview = kind.startswith("GESAMT_")
+        if is_overview:
+            new = []
+        else:
+            module = renderer.lib.modules.get(mid or "")
+            if module is None:
+                issues.append(Issue("warning", f"Platzhalter {text} ohne Modul"))
+                new = []
+            elif kind == "AUTO_ABSCHNITTE":
+                new = []
             else:
-                module = renderer.lib.modules.get(mid or "")
-                if module is None:
-                    issues.append(Issue("warning", f"Platzhalter {text} ohne Modul"))
-                    new = []
-                elif kind == "AUTO_ABSCHNITTE":
-                    new = renderer.own_sections(module, with_heading=True)
-                else:
-                    new = renderer.own_sections(module, with_heading=False, only=OWN_MARKER[kind])
-            for el in new:
-                p.addprevious(el)
-            p.getparent().remove(p)
+                new = []
+        for el in new:
+            p.addprevious(el)
+        p.getparent().remove(p)
 
 
 def _replace_placeholders(doc, values: dict[str, str], lib: Library, lang: str,
@@ -324,13 +207,6 @@ def compose(lib: Library, machine: Machine, out_docx: Path, log: Log = print) ->
     if renderer.untranslated:
         issues.append(Issue("warning", "Daten ohne Übersetzung (deutscher Text verwendet): "
                                        + ", ".join(sorted(renderer.untranslated))))
-    codes: dict[str, list[str]] = {}
-    for m in renderer.modules:
-        for x in m.entries("faults"):
-            codes.setdefault(str(x.get("code")), []).append(m.label(lang))
-    for code, mods in codes.items():
-        if len(mods) > 1:
-            issues.append(Issue("warning", f"Fehler {code} kommt mehrfach vor: {', '.join(mods)}"))
 
     values = lib.default_variables(lang)
     values.update({k: v for k, v in machine.variables.items() if v != ""})

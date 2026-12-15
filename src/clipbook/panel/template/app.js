@@ -134,10 +134,6 @@
     return {
       title: `${t("help")} · ${esc(M.machine || "")}`,
       html: `<div class="fill">
-        <div class="grid tasks">
-          ${task("#/maintenance", "", "wrench", L("maintenance"), t("maintSub"))}
-          ${task("#/parts", "", "package", L("spare_parts"), t("partsSub"))}
-        </div>
         <p class="section">${t("comps")}</p>${list.html}</div>`,
       after: list.mount,
     };
@@ -152,7 +148,6 @@
   function componentPage(id, n, s) {
     const c = comp(id);
     if (!c) return notFound();
-    if (n === "maintenance") return maintenance(id);
     if (n == null) return chapterList(c);
     return reader(c, Number(n) - 1, s);
   }
@@ -160,9 +155,6 @@
   function chapterList(c) {
     const items = pagesOf(c).map((p, i) => row(`#/component/${c.id}/${i + 1}`, i + 1, esc(p.title),
                                                 esc(p.group || ""), `style="--c:${c.color}"`));
-    if ((M.maintenance || []).some((m) => m.component === c.id)) {
-      items.push(row(`#/component/${c.id}/maintenance`, icon("wrench"), esc(L("maintenance")), "", 'style="--c:#5d6b78"'));
-    }
     if (!items.length) {
       return { title: esc(tr(c.title)), up: "#/", html: `<div class="empty"><p>${t("empty")}</p></div>` };
     }
@@ -340,30 +332,6 @@
     return (screens.length ? screens : [{ text: [], fig: null }]).map(buildScreen);
   }
 
-  function maintenance(filter) {
-    const rows = (M.maintenance || []).filter((r) => !filter || r.component === filter)
-      .sort((a, b) => a.interval_days - b.interval_days);
-    const items = rows.map((r) => `<div class="mrow"><div class="when">${esc(tr(r.interval))}
-        ${assembly(r.component) && !filter ? `<span class="tag" style="--c:${color(r.component)}">${esc(tr(comp(r.component).title))}</span>` : ""}</div>
-        <div><b>${esc(tr(r.task))}</b>${draftTag(r)}<small>${lines(r.parts).map(esc).join(" · ")}</small></div></div>`);
-    const c = filter && comp(filter);
-    const list = paged(`maint-${filter || ""}`, items, { cols: 2, rowH: 104 });
-    return {
-      title: c ? `${esc(tr(c.title))} · ${esc(L("maintenance"))}` : esc(L("maintenance")),
-      up: c ? `#/component/${filter}` : "#/",
-      html: `<div class="fill">${list.html}</div>`, after: list.mount,
-    };
-  }
-
-  function parts() {
-    const rows = (M.spare_parts || []).slice().sort((a, b) => String(a.part_no).localeCompare(String(b.part_no)));
-    const items = rows.map((p) => `<div class="mrow"><div class="when">${esc(p.part_no)}
-        ${assembly(p.component) ? `<span class="tag" style="--c:${color(p.component)}">${esc(tr(comp(p.component).title))}</span>` : ""}</div>
-        <div><b>${esc(tr(p.description))}</b>${draftTag(p)}${tr(p.interval) ? `<small>${esc(L("interval"))}: ${esc(tr(p.interval))}</small>` : ""}</div></div>`);
-    const list = paged("parts", items, { cols: 2, rowH: 92 });
-    return { title: esc(L("spare_parts")), up: "#/", html: `<div class="fill">${list.html}</div>`, after: list.mount };
-  }
-
   function notFound() {
     return { title: t("unknown"), up: "#/", html: `<div class="empty"><h2>${t("unknown")}</h2>
       <button class="btn primary" data-go="#/">${t("help")}</button></div>` };
@@ -375,8 +343,6 @@
     const [a, b, c, d] = parts_;
     if (!a) return home();
     if (a === "component" && b) return componentPage(b, c, d);
-    if (a === "maintenance") return maintenance();
-    if (a === "parts") return parts();
     return notFound();
   }
 

@@ -1,8 +1,8 @@
-"""Generated tables (maintenance, spare parts, faults) with a simple, consistent look."""
+"""Generated tables (maintenance, spare parts) with a simple, consistent look."""
 
 from __future__ import annotations
 
-from typing import Callable, Sequence
+from typing import Sequence
 
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
@@ -10,8 +10,6 @@ from docx.oxml.ns import qn
 from . import ooxml
 
 CM = 567  # twips per cm
-
-Cell = str | Callable[[object], None]   # text, or a function that fills the <w:p>
 
 
 def _el(tag: str, **attrs) -> object:
@@ -21,16 +19,12 @@ def _el(tag: str, **attrs) -> object:
     return e
 
 
-def _cell_paragraphs(content: Cell, bold: bool, size: int) -> list:
-    if callable(content):
-        p = ooxml.make_paragraph("")
-        content(p)
-        return [p]
+def _cell_paragraphs(content: str, bold: bool, size: int) -> list:
     lines = str(content or "").split("\n") or [""]
     return [ooxml.make_paragraph(line, bold=bold, size_half_points=size) for line in lines]
 
 
-def make_table(headers: Sequence[str], rows: Sequence[Sequence[Cell]], widths_cm: Sequence[float],
+def make_table(headers: Sequence[str], rows: Sequence[Sequence[str]], widths_cm: Sequence[float],
                font_size_pt: float = 10, header_fill: str = "D9D9D9",
                row_fills: Sequence[str | None] | None = None):
     """Return a <w:tbl> element with borders, a repeating header row and fixed widths.
@@ -44,7 +38,7 @@ def make_table(headers: Sequence[str], rows: Sequence[Sequence[Cell]], widths_cm
         borders.append(_el(f"w:{side}", val="single", sz=4, space=0, color="808080"))
     tblPr.append(borders)
     tblPr.append(_el("w:tblLayout", type="fixed"))
-    mar = _el("w:tblCellMar")
+    mar = _el("w:tblstrMar")
     for side, v in (("top", 40), ("left", 80), ("bottom", 40), ("right", 80)):
         mar.append(_el(f"w:{side}", w=v, type="dxa"))
     tblPr.append(mar)
@@ -56,7 +50,7 @@ def make_table(headers: Sequence[str], rows: Sequence[Sequence[Cell]], widths_cm
         grid.append(_el("w:gridCol", w=int(w * CM)))
     tbl.append(grid)
 
-    def add_row(cells: Sequence[Cell], header: bool, fill: str | None = None) -> None:
+    def add_row(cells: Sequence[str], header: bool, fill: str | None = None) -> None:
         tr = _el("w:tr")
         trPr = _el("w:trPr")
         trPr.append(_el("w:cantSplit"))
@@ -80,12 +74,3 @@ def make_table(headers: Sequence[str], rows: Sequence[Sequence[Cell]], widths_cm
     for i, r in enumerate(rows):
         add_row(r, False, fills[i] if i < len(fills) else None)
     return tbl
-
-
-def pageref(bookmark: str | None) -> Cell:
-    if not bookmark:
-        return "–"
-
-    def fill(p):
-        ooxml.add_field(p, f"PAGEREF {bookmark} \\h", "?")
-    return fill

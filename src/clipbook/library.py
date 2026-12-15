@@ -6,7 +6,7 @@ Layout of a library folder:
     templates/master.docx        cover, TOC, header/footer, heading numbering
     modules/<id>/module.yaml     metadata (title, slot, version, history)
     modules/<id>/<lang>.docx     the text of the module, one file per language
-    modules/<id>/data.yaml       structured data: maintenance, spare parts, faults
+    modules/<id>/data.yaml       structured data: maintenance, spare parts
     modules/<id>/archive/        previous versions of the .docx files
     machines/<name>.yaml         saved machine configurations
 """
@@ -21,7 +21,7 @@ from typing import Any
 
 import yaml
 
-DATA_SECTIONS = ("maintenance", "spare_parts", "faults")
+DATA_SECTIONS = ()  # Structured service tables are disabled.
 
 # A table row with a "draft" text is an unchecked proposal (e.g. assigned automatically by the
 # first import). The text says what is unsure. Only a person who is responsible removes it.
@@ -93,7 +93,7 @@ class Module:
     slot: str
     version: int = 1
     kind: str = "component"          # component = one chapter, chapters = several H1
-    data_sections: bool = True       # render own maintenance/parts/faults in its chapter
+    data_sections: bool = True       # render own maintenance/parts in its chapter
     description: str = ""
     conflicts: list[str] = field(default_factory=list)
     requires: list[str] = field(default_factory=list)
@@ -172,7 +172,10 @@ class Module:
         })
 
     def save_data(self) -> None:
-        clean = {k: v for k, v in self.data.items() if v}
+        # Preserve unrecognized sections in libraries created by other versions.
+        existing = _load_yaml(self.path / "data.yaml") or {}
+        clean = {k: v for k, v in existing.items() if k not in DATA_SECTIONS}
+        clean.update({k: v for k, v in self.data.items() if k in DATA_SECTIONS and v})
         if clean:
             _dump_yaml(self.path / "data.yaml", clean)
         elif (self.path / "data.yaml").exists():
@@ -357,7 +360,7 @@ class Library:
         if drafts:
             n = sum(m.draft_count() for m in drafts)
             issues.append(Issue("warning", f"Entwurf: {n} {'Tabellenzeile ist' if n == 1 else 'Tabellenzeilen sind'} "
-                                           f"(Wartung/Ersatzteile/Störungen) automatisch zugeordnet und nicht geprüft "
+                                           f"(Wartung/Ersatzteile) automatisch zugeordnet und nicht geprüft "
                                            f"– in {', '.join(m.label(lang) for m in drafts)}"))
         if len(set(machine.modules)) != len(machine.modules):
             issues.append(Issue("error", "Ein Modul ist mehrfach enthalten"))
