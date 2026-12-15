@@ -11,6 +11,26 @@
 5. Fertig. Jede installierte App meldet beim nächsten Start „Version 0.3.0 ist verfügbar“ und
    installiert sie auf Knopfdruck selbst.
 
+## Änderungsprotokoll und „Was ist neu?“
+
+`CHANGELOG.md` ist die gemeinsame Quelle für GitHub-Release-Texte, den Update-Dialog und
+das Fenster **Was ist neu?**. Neue Änderungen zunächst unter **Unveröffentlicht** sammeln;
+vor einem Release in einen Abschnitt `## <Version> – <Datum>` verschieben.
+Build und Veröffentlichung brechen ab, wenn für die Release-Version keine Notizen vorhanden sind.
+
+Beim ersten Start einer neuen Version zeigt die installierte App die mitgelieferten Neuerungen
+einmalig an, auch ohne Internet und bei deaktivierter Update-Suche. Bei einem Versionssprung
+werden alle Änderungen seit der zuletzt angezeigten Version zusammengefasst. Auch bei einer
+Erstinstallation erscheinen die bisherigen Neuerungen einmalig. Die Anzeige lässt sich unter
+**Einstellungen → Updates → Was ist neu?** jederzeit erneut öffnen. Die Bestätigung gilt pro
+Benutzer und Rechner, unabhängig von der ausgewählten Bibliothek.
+
+Jeder Build und jede Veröffentlichung erzeugt außerdem `changelog.html` und `CHANGELOG.md`
+im Ausgabeordner. Die Release-Pipeline hängt beide Dateien automatisch an den GitHub-Release an;
+`changelog.html` lässt sich direkt im Browser öffnen oder auf eine Internetseite hochladen.
+Eine separate Website wird von diesem Repository derzeit nicht veröffentlicht.
+Unveröffentlichte Änderungen und Versionen oberhalb der veröffentlichten Version werden ausgelassen.
+
 ## Woher holt sich die App Updates?
 
 ### Testversion verteilen

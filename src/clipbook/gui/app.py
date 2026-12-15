@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -120,6 +121,11 @@ def run(library: Path | None = None) -> int:
     from .. import logsetup
     from .module_editor import prepare_word_editor
     logsetup.setup()
+    if sys.platform == "darwin":
+        # Use the accelerated backing store from first show so Qt does not
+        # recreate the window when opening either embedded editor.
+        os.environ.setdefault("QT_WIDGETS_RHI", "1")
+    from . import panel_designer  # noqa: F401 - load WebEngine before QApplication
     prepare_word_editor()
     app = QApplication.instance() or QApplication(sys.argv)
     logsetup.install_qt_handlers()

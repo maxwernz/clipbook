@@ -39,10 +39,13 @@ For TOC/page numbers and the PDF, one of these must be installed:
 
 ## Panel manual (HMI)
 
-**Panel-HTML erstellen** (next to "PDF erstellen") writes `<machine>_Panel/`: an offline HTML manual for the 10" Siemens
+**Panel → Im Panel-Designer bearbeiten …** opens a 1280 × 800 preview with editable layouts, page thumbnails and
+a layout check across languages. Saved changes apply to all machines using that module and
+language. Word and PDF output stay independent.
+
+**Panel → Direkt als HTML exportieren** writes `<machine>_Panel/`: an offline HTML manual for the 10" Siemens
 Unified Comfort Panel, all languages in one folder. Each module becomes a tile, its Word chapters become
-pages split at the headings and, on the panel, into screens that fit without scrolling (text left,
-picture right). Maintenance and spare parts come from the tables.
+pages split at the headings and then into screens based on the content and available space. Maintenance and spare parts come from the tables.
 Pictures with text boxes and arrows from Word are rebuilt as one scalable figure (tap to enlarge).
 A slot gets `panel: false` in `library.yaml` to leave it out (e.g. the CE declaration).
 Details and the HMI jump addresses: [docs/Panel-HTML.md](docs/Panel-HTML.md). Code: `panel/`.

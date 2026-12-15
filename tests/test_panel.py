@@ -169,3 +169,73 @@ def test_slot_can_be_hidden_from_panel(lib, tmp_path):
 def test_build_panel_stops_on_errors(lib, tmp_path):
     with pytest.raises(BuildError):
         build_panel(lib, Machine(name="M", modules=["clipper", "clipper", "wartung"]), tmp_path / "o", log=lambda m: None)
+
+
+def test_layout_reused_by_language_and_invalidated_by_chapter(lib, tmp_path):
+    from clipbook.panel.layout import FILE, save_changes
+
+    module = lib.modules["clipper"]
+    machine = Machine(name="Test", modules=["allgemein", "clipper", "wartung"],
+                      variables={"Maschinentyp": "Erste"})
+    out = tmp_path / "out"
+
+    def export():
+        result = build_panel(lib, machine, out, log=lambda _: None)
+        assert not (result.folder / "designer.js").exists()
+        return _data(result.folder), result.issues
+
+    data, _ = export()
+    pages = data["components"][1]["pages"]["de"]
+    first = [{"mode": "full", "items": [{"ref": 0}, {"ref": 1, "text": "Für {{Maschinentyp}}"}]}]
+    second = [{"mode": "left", "items": [{"ref": 0}, {"ref": 1}]}]
+    edits = {"clipper": {"de": {pages[0]["key"]: first, pages[1]["key"]: second}}}
+    save_changes(lib, data, edits)
+    assert "Erste" not in (module.path / FILE).read_text("utf-8")
+    machine.variables = {"Maschinentyp": "Zweite <X>", "Zusatz": "A"}
+    data, _ = export()
+    translated = data["components"][1]["pages"]
+    assert translated["de"][0]["layout"] == first
+    assert "Zweite &lt;X&gt;" in translated["de"][0]["html"]
+    assert "layout" not in translated["en"][0]
+
+    doc = Document(module.docx_path("de"))
+    next(p for p in doc.paragraphs if "Einleitung" in p.text).text = "Geänderter Inhalt"
+    doc.save(module.docx_path("de"))
+    data, issues = export()
+    revised = data["components"][1]["pages"]["de"]
+    assert revised[0]["stale"] and "layout" not in revised[0]
+    assert revised[1]["layout"] == second
+    assert any("automatisches Layout prüfen" in i.message for i in issues)
+    save_changes(lib, data, {"clipper": {"de": {pages[0]["key"]: None}}})
+    assert "stale" not in export()[0]["components"][1]["pages"]["de"][0]
+
+
+def test_layout_file_conflicts_and_invalid_data(lib, tmp_path):
+    from clipbook.panel.layout import FILE, save_changes
+
+    machine = Machine(name="Test", modules=["allgemein", "clipper", "wartung"])
+    result = build_panel(lib, machine, tmp_path / "out", log=lambda _: None)
+    data = _data(result.folder)
+    page = data["components"][0]["pages"]["de"][0]
+    path = lib.modules["allgemein"].path / FILE
+    with pytest.raises(ValueError):
+        save_changes(lib, data, {"allgemein": {"de": {page["key"]: [{"mode": "invalid"}]}}})
+    assert not path.exists()
+    path.write_text('{"version":1,"languages":{}}', encoding="utf-8")
+    with pytest.raises(ValueError, match="extern"):
+        save_changes(lib, data, {"allgemein": {"de": {page["key"]: None}}})
+    path.write_text("invalid", encoding="utf-8")
+    result = build_panel(lib, machine, tmp_path / "out", log=lambda _: None)
+    assert any(FILE in issue.message for issue in result.issues)
+    assert path.read_text("utf-8") == "invalid"
+
+
+def test_designer_offline_roundtrip(lib):
+    import os
+    import subprocess
+    import sys
+
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu",
+               CLIPBOOK_SETTINGS="ClipbookPanelDesignerTest")
+    subprocess.run([sys.executable, str(Path(__file__).with_name("panel_designer_smoke.py")), str(lib.root)],
+                   env=env, check=True, timeout=90)

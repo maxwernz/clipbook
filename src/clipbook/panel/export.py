@@ -23,6 +23,7 @@ from ..library import Issue, Library, Machine, Module, is_draft
 from ..normalize import normalize_document
 from .convert import Block, Converter
 from .images import ImageStore
+from .layout import attach, digest
 
 Log = Callable[[str], None]
 TEMPLATE = Path(__file__).parent / "template"
@@ -124,7 +125,9 @@ def _module_pages(lib: Library, module: Module, lang: str, values: dict, images:
     doc = Document(str(src))
     title = module.label(lang)
     normalize_document(doc, kind=module.kind, title=title)
-    _replace_placeholders(doc, values, lib, lang, [])
+    # Keep chapter identities independent of dates and machine-specific values.
+    tokens = {name: f"⟦CB{digest(name)[:12]}⟧" for name in values}
+    _replace_placeholders(doc, tokens, lib, lang, [])
 
     def marker_html(name: str) -> str:
         target = MARKER_TARGET.get(name)
@@ -141,7 +144,33 @@ def _module_pages(lib: Library, module: Module, lang: str, values: dict, images:
         warnings.append("Zeichnungselemente nicht übernommen: " + ", ".join(sorted(conv.reader.skipped)))
     for w in dict.fromkeys(warnings):
         issues.append(Issue("warning", f"Panel · {module.label()} ({lang}): {w}"))
-    return paginate(blocks, module.kind, title), fallback
+    pages = paginate(blocks, module.kind, title)
+    occurrences = {}
+    names = {token: name for name, token in tokens.items()}
+    pattern = re.compile(r"⟦CB[0-9a-f]{12}⟧")
+
+    def fill(match):
+        name = names.get(match[0])
+        return str(values[name]) if name is not None else match[0]
+
+    def fill_html(match):
+        name = names.get(match[0])
+        if name is None:
+            return match[0]
+        return f'<span data-variable="{html.escape(name)}">{html.escape(fill(match))}</span>'
+
+    for page in pages:
+        identity = (page.get("group"), page["title"])
+        occurrences[identity] = occurrences.get(identity, 0) + 1
+        page["key"] = digest(json.dumps([identity, occurrences[identity]]))
+        page["source"] = digest(json.dumps([fallback, page]))
+        page["html"] = pattern.sub(fill_html, page["html"])
+        for field in ("title", "group"):
+            if field in page:
+                if pattern.search(page[field]):
+                    page[field + "Html"] = pattern.sub(fill_html, html.escape(page[field]))
+                page[field] = pattern.sub(fill, page[field])
+    return pages, fallback
 
 
 def _merge_languages(issues: list[Issue]) -> list[Issue]:
@@ -209,6 +238,7 @@ def build_panel(lib: Library, machine: Machine, out_dir: Path, log: Log = print)
                 comp["pages"][lang] = pages
                 if fallback:
                     comp.setdefault("fallback", {})[lang] = fallback
+        attach(module, comp, issues)
         components.append(comp)
     images.finish()
     issues = _merge_languages(issues)

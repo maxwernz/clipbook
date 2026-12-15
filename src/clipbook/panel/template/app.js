@@ -6,7 +6,7 @@
   "use strict";
   const M = window.MANUAL;
   const LANGS = M.languages || ["de"];
-  const lang = (() => {
+  let lang = (() => {
     const q = new URLSearchParams(location.search).get("lang");
     return LANGS.includes(q) ? q : LANGS[0];
   })();
@@ -167,9 +167,7 @@
     const pages = pagesOf(c);
     const p = pages[i];
     if (!p) return notFound();
-    const fb = fallbackOf(c);
-    const source = (fb ? `<div class="callout note">${t("fallback").replace("{l}", LANG_NAME[fb] || fb)}</div>` : "")
-      + (p.group ? `<div class="crumb">${esc(p.group)}</div>` : "") + `<h2>${esc(p.title)}</h2>` + p.html;
+    const source = chapterSource(c, p);
     return {
       title: `${esc(tr(c.title))} · ${esc(p.title)}`, up: `#/component/${c.id}`,
       html: `<div class="reader"><div class="stage" id="stage"></div>
@@ -180,11 +178,14 @@
         </div></div>`,
       after() {
         const stage = document.getElementById("stage");
-        const screens = layoutScreens(stage, blocksOf(source));
+        const blocks = blocksOf(source);
+        const plan = PanelLayout.plan(stage, blocks, p.layout);
+        const screens = plan.map(page => PanelLayout.draw(page, blocks));
         let cur = s === "last" ? screens.length - 1 : Math.max(0, Math.min(screens.length - 1, (Number(s) || 1) - 1));
         const prevBtn = document.getElementById("prev"), nextBtn = document.getElementById("next");
         const show = () => {
           stage.replaceChildren(screens[cur]);
+          PanelLayout.scale(stage);
           document.getElementById("dots").innerHTML = screens.length < 2 ? "" :
             screens.map((_, k) => `<i class="${k === cur ? "on" : ""}"></i>`).join("");
           prevBtn.style.visibility = cur > 0 || i > 0 ? "" : "hidden";
@@ -206,24 +207,30 @@
     };
   }
 
+  function chapterSource(c, p) {
+    const fb = fallbackOf(c);
+    return (fb ? `<div class="callout note">${t("fallback").replace("{l}", LANG_NAME[fb] || fb)}</div>` : "")
+      + (p.group ? `<div class="crumb">${p.groupHtml || esc(p.group)}</div>` : "") + `<h2>${p.titleHtml || esc(p.title)}</h2>` + p.html;
+  }
+
   // page HTML -> top-level blocks; lists and tables become one block per item/row,
   // so they can break between screens (tables repeat their header row)
-  const tableHead = {};
-  let tableId = 0;
+
   function blocksOf(html) {
     const box = document.createElement("div");
     box.innerHTML = html;
     const out = [];
+    let tableId = 0;
     for (const el of Array.from(box.children)) {
       const rows = el.classList.contains("tablewrap") ? el.querySelectorAll("tr") : [];
       if (rows.length > 3) {
         const id = String(++tableId);
-        tableHead[id] = rows[0].outerHTML;
+
         for (const r of Array.from(rows).slice(1)) {
           const part = document.createElement("div");
           part.className = "tpart";
           part.dataset.table = id;
-          part.dataset.row = r.outerHTML;
+          part.append(rows[0].cloneNode(true), r.cloneNode(true));
           out.push(part);
         }
         continue;
@@ -244,92 +251,6 @@
       }
     }
     return out;
-  }
-
-  const isFigure = (el) => el.classList.contains("pic");
-  const isHeading = (el) => /^H[2-6]$/.test(el.tagName) || el.classList.contains("crumb");
-
-  function buildScreen(scr) {
-    const el = document.createElement("div");
-    el.className = "screen " + (scr.fig && scr.text.length ? scr.mode || "split" : scr.fig ? "fig-only" : "text-only");
-    if (scr.text.length) {
-      const col = document.createElement("div");
-      col.className = "col-text";
-      for (const b of scr.text) {
-        if (!b.classList.contains("tpart")) { col.appendChild(b.cloneNode(true)); continue; }
-        let table = col.lastElementChild;
-        if (!table || table.dataset.table !== b.dataset.table) {
-          table = document.createElement("div");
-          table.className = "tablewrap";
-          table.dataset.table = b.dataset.table;
-          table.innerHTML = `<table><tbody>${tableHead[b.dataset.table]}</tbody></table>`;
-          col.appendChild(table);
-        }
-        table.querySelector("tbody").insertAdjacentHTML("beforeend", b.dataset.row);
-      }
-      el.appendChild(col);
-    }
-    if (scr.fig) {
-      const col = document.createElement("div");
-      col.className = "col-fig";
-      col.appendChild(scr.fig.cloneNode(true));
-      el.appendChild(col);
-    }
-    return el;
-  }
-
-  // Greedy: fill text until the screen is full. A picture goes to the right of the text before it
-  // (if that text still fits next to it), otherwise it starts the next screen; text after a
-  // picture continues next to it. Headings are never left alone at the bottom of a screen.
-  function layoutScreens(stage, blocks) {
-    const probe = document.createElement("div");
-    probe.className = "probe";
-    stage.appendChild(probe);
-    const fits = (scr) => {
-      probe.replaceChildren(buildScreen(scr));
-      const col = probe.querySelector(".col-text");
-      return !col || col.scrollHeight <= col.clientHeight + 1;
-    };
-    // with a picture: picture gets 57 % of the width; if the text does not fit, text gets 55 %
-    const fitSplit = (text, fig) => {
-      for (const mode of ["split", "split-wide"]) {
-        if (fits({ text, fig, mode })) return mode;
-      }
-      return null;
-    };
-    const screens = [];
-    let cur = { text: [], fig: null, mode: null };
-    const flush = () => {
-      const carry = [];
-      while (cur.text.length > 1 && isHeading(cur.text[cur.text.length - 1])) carry.unshift(cur.text.pop());
-      if (cur.text.length || cur.fig) screens.push(cur);
-      cur = { text: carry, fig: null, mode: null };
-    };
-    for (const b of blocks) {
-      if (isFigure(b)) {
-        const mode = cur.fig ? null : fitSplit(cur.text, b);
-        if (mode) { cur.fig = b; cur.mode = mode; continue; }
-        flush();
-        if (cur.text.length) {
-          const m2 = fitSplit(cur.text, b);
-          if (!m2) { screens.push(cur); cur = { text: [], fig: null, mode: null }; } else cur.mode = m2;
-        }
-        cur.fig = b;
-        continue;
-      }
-      const text = [...cur.text, b];
-      if (!cur.fig && (fits({ text, fig: null }) || !cur.text.length)) { cur.text = text; continue; }
-      if (cur.fig) {
-        const mode = fitSplit(text, cur.fig);
-        if (mode) { cur.text = text; cur.mode = mode; continue; }
-        if (!cur.text.length) { cur.text = text; cur.mode = "split-wide"; continue; }  // one huge block
-      }
-      flush();
-      cur.text.push(b);
-    }
-    if (cur.text.length || cur.fig) screens.push(cur);
-    probe.remove();
-    return (screens.length ? screens : [{ text: [], fig: null }]).map(buildScreen);
   }
 
   function notFound() {
@@ -380,6 +301,31 @@
     `<button class="${l === lang ? "on" : ""}" data-lang="${l}">${l.toUpperCase()}</button>`).join("");
   for (const b of document.querySelectorAll("#langs button")) {
     b.onclick = () => { location.href = location.pathname + "?lang=" + b.dataset.lang + location.hash; };
+  }
+  window.panelBlocks = (c, i, code) => {
+    const before = lang;
+    lang = code;
+    try {
+      return blocksOf(chapterSource(c, pagesOf(c)[i]));
+    } finally {
+      lang = before;
+    }
+  };
+  if (window.startDesigner) {
+    window.startDesigner({
+      language: lang,
+      blocks: window.panelBlocks,
+      chapter(c, i, code) {
+        lang = code;
+        document.documentElement.lang = lang;
+        const r = reader(c, i);
+        document.getElementById("title").innerHTML = r.title;
+        view.innerHTML = r.html;
+        document.querySelectorAll("#langs button").forEach(b => b.classList.toggle("on", b.dataset.lang === lang));
+        return blocksOf(chapterSource(c, pagesOf(c)[i]));
+      }
+    });
+    return;
   }
   let resizeTimer = null;
   addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(render, 150); });

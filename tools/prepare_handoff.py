@@ -29,7 +29,7 @@ def main():
     machine_file = lib.machines_dir / "skt-h10-beispiel.yaml"
     machine = Machine.load(machine_file)
     assert not [i for i in lib.validate(machine) if i.level == "error"]
-    for name in ("index.html", "app.js", "style.css", "data.js", "img"):
+    for name in ("index.html", "app.js", "layout.js", "style.css", "data.js", "img"):
         if not (args.panel / name).exists():
             raise SystemExit(f"Incomplete panel export: {name}")
     folder = ROOT / "release" / f"Clipbook-{__version__}-Testpaket"

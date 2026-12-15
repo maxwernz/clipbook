@@ -101,6 +101,8 @@ class Theme:
     panel_splitter_grip_width: int = 3
     sidebar_default_width: int = 264
     sidebar_min_width: int = 212
+    release_notes_width: int = 600
+    release_notes_height: int = 420
     btn_height_sm: int = 28
     btn_height_md: int = 32
     btn_height_lg: int = 36

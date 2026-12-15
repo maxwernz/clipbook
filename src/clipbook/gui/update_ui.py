@@ -13,9 +13,10 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__, updater
+from ..changelog import installed_releases
 from .components import BaseDialog, label
 from .icons import pixmap
-from .theme import ERROR, MUTED, TEXT_ON_ACCENT
+from .theme import ERROR, MUTED, TEXT_ON_ACCENT, THEME
 
 log = logging.getLogger("clipbook.update")
 CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000      # every 6 hours while the app is open
@@ -52,9 +53,40 @@ class UpdateManager(QObject):
         return updater.feed_candidates(self.win.settings.value("update_feed", "") or "", self.win.lib)
 
     def start(self) -> None:
+        QTimer.singleShot(800, self.show_whats_new_if_needed)
         if str(self.win.settings.value("auto_update_check", "true")) == "true":
             QTimer.singleShot(2500, lambda: self.check(silent=True))
             self.timer.start()
+
+    def show_whats_new_if_needed(self) -> None:
+        previous = str(self.win.settings.value("release_notes_seen", "") or "")
+        if updater.is_newer(__version__, previous):
+            self.show_whats_new(previous=previous)
+
+    def show_whats_new(self, *, previous: str = "") -> None:
+        if getattr(self, "_notes_dialog", None) is not None:
+            self._notes_dialog.raise_()
+            self._notes_dialog.activateWindow()
+            return
+        try:
+            entries = installed_releases(previous)
+        except OSError:
+            log.exception("Änderungsprotokoll konnte nicht geladen werden")
+            return
+        if not entries:
+            return
+        dialog = WhatsNewDialog(self.win, entries)
+        self._notes_dialog = dialog
+        dialog.finished.connect(self._notes_closed)
+        dialog.open()
+
+    def _notes_closed(self, _result: int) -> None:
+        previous = str(self.win.settings.value("release_notes_seen", "") or "")
+        if updater.is_newer(__version__, previous):
+            self.win.settings.setValue("release_notes_seen", __version__)
+            self.win.settings.sync()
+        self._notes_dialog.deleteLater()
+        self._notes_dialog = None
 
     def check(self, silent: bool = True) -> None:
         if self._thread is not None:
@@ -75,6 +107,22 @@ class UpdateManager(QObject):
         skipped = self.win.settings.value("skipped_version", "")
         if res.release and res.release.version != skipped:
             self.available.emit(res.release)
+
+
+class WhatsNewDialog(BaseDialog):
+    """Bundled release notes, available offline after installation."""
+
+    def __init__(self, win, entries):
+        super().__init__(
+            win, title="Was ist neu?", subtitle=f"Neu in Clipbook {__version__}",
+            window_title="Was ist neu in Clipbook?", icon_name="upload",
+        )
+        self.resize(THEME.release_notes_width, THEME.release_notes_height)
+        self.notes = QTextBrowser()
+        self.notes.setOpenExternalLinks(True)
+        self.notes.setMarkdown("\n\n".join(entry.markdown() for entry in entries))
+        self.body.addWidget(self.notes, 1)
+        self.add_footer_button("Los geht’s", variant="primary", slot=self.accept)
 
 
 class UpdateBanner(QFrame):

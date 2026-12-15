@@ -27,6 +27,7 @@ for _stream in (sys.stdout, sys.stderr):   # Windows consoles are not UTF-8 by d
 sys.path.insert(0, str(ROOT / "src"))
 from clipbook import APP_NAME, __version__  # noqa: E402
 from clipbook.updater import platform_key  # noqa: E402
+from clipbook.changelog import export_changelog, notes_for  # noqa: E402
 
 VERSION = __version__
 DIST = ROOT / "dist"
@@ -48,6 +49,8 @@ def sha256(path: Path) -> str:
 
 
 def check_version_consistency() -> None:
+    if not notes_for(VERSION):
+        sys.exit(f"In CHANGELOG.md fehlen die Release-Notizen für {VERSION}")
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     pv = re.search(r'^version = "([^"]+)"', pyproject, re.M).group(1)
     if pv != VERSION:
@@ -147,6 +150,7 @@ def build_windows() -> None:
 def main() -> None:
     check_version_consistency()
     OUT.mkdir(parents=True, exist_ok=True)
+    export_changelog(OUT, current=VERSION)
     if sys.platform == "win32":
         windows_version_file()
     pyinstaller()

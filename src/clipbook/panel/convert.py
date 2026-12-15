@@ -443,7 +443,7 @@ class Converter:
         fig = Figure(p.figure)
         if not fig.has_overlay and len(fig.images) == 1:
             img = fig.images[0]
-            return (f'<figure class="pic"><img src="{html.escape(img.src)}" alt="" '
+            return (f'<figure class="pic" data-ratio="{img.w / max(img.h, 1):.4f}"><img src="{html.escape(img.src)}" alt="" '
                     f'style="width:{img.w * MAX_ZOOM:.0f}px"></figure>')
         self.uid += 1
         return f'<figure class="pic">{figure_svg(fig, f"f{self.uid}")}</figure>'

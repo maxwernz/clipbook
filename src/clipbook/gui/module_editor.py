@@ -1,8 +1,6 @@
 """Offline DOCX editor for a library module."""
 
 import base64
-import os
-import sys
 from pathlib import Path
 
 from PySide6.QtCore import QEventLoop, QObject, QTimer, Qt, Signal, Slot
@@ -19,10 +17,6 @@ EDITOR_ASSETS = Path(__file__).resolve().parents[3] / "word-editor" / "dist"
 
 def prepare_word_editor() -> None:
     if (EDITOR_ASSETS / "index.html").is_file():
-        if sys.platform == "darwin":
-            # Use WebEngine's accelerated backing store from the first show. Otherwise
-            # Qt recreates the NSWindow when the first embedded document opens.
-            os.environ.setdefault("QT_WIDGETS_RHI", "1")
         # Qt WebEngine must be imported before QApplication is initialized.
         from . import word_webview  # noqa: F401
 

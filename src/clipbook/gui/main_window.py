@@ -1193,10 +1193,13 @@ class Workspace(QWidget):
                                       0, Qt.AlignmentFlag.AlignVCenter)
 
         self.panel_btn = action_button(
-            "Panel-HTML", variant="secondary", size="sm", icon_name="monitor",
-            slot=self.build_panel,
-            tip="Anleitung fürs HMI-Panel (10\" Touch) als HTML-Ordner, alle Sprachen",
+            "Panel", size="sm", icon_name="monitor",
+            tip="Panel-Designer öffnen oder die gespeicherte Anleitung direkt als HTML exportieren",
         )
+        self.panel_menu = PopupMenu(self.panel_btn)
+        self.design_action = self.panel_menu.add_item("edit", "Im Panel-Designer bearbeiten …", self.design_panel)
+        self.export_action = self.panel_menu.add_item("monitor", "Direkt als HTML exportieren", self.build_panel)
+        self.panel_btn.setMenu(self.panel_menu)
         self._header_layout.addWidget(self.panel_btn, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.build_btn = action_button(
@@ -1249,6 +1252,7 @@ class Workspace(QWidget):
         outer.addWidget(body_host, 1)
 
         undo = QAction(self)
+        undo.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         undo.setShortcut(QKeySequence.StandardKey.Undo)
         undo.triggered.connect(self.undo)
         self.addAction(undo)
@@ -1569,6 +1573,10 @@ class Workspace(QWidget):
                                                                  engine=engine, log=log),
                     "Bausteine werden zusammengesetzt …")
 
+    def design_panel(self) -> None:
+        from .panel_designer import DesignerSession
+        self._start(DesignerSession, "Panel-Vorschau wird erstellt …")
+
     def build_panel(self) -> None:
         from ..panel.export import build_panel
         self._start(build_panel, "Panel-Anleitung wird erstellt …")
@@ -1630,6 +1638,19 @@ class Workspace(QWidget):
 
     def _done(self, res) -> None:
         self._finish()
+        from .panel_designer import DesignerSession
+        if isinstance(res, DesignerSession):
+            m = self.machine
+            if (res.lib is not self.win.lib or m is None or
+                    (m.modules, m.language, m.name, m.variables) !=
+                    (res.machine.modules, res.machine.language, res.machine.name, res.machine.variables)):
+                self.manual.status.setText("Maschinendaten geändert. Bitte Panel-Vorschau erneut öffnen.")
+                return
+            self.manual.status.setText("Panel-Vorschau erstellt")
+            for issue in res.issues:
+                self.manual.log.appendPlainText(str(issue))
+            self.win.open_designer(res)
+            return
         self.last_result = res
         if hasattr(res, "folder"):
             for i in res.issues:
@@ -1640,6 +1661,17 @@ class Workspace(QWidget):
                                           if warn else ""))
             self.manual.open_html.show()
             self.manual.open_dir.show()
+
+            def reviewed(messages):
+                if self.last_result is not res:
+                    return
+                for message in messages:
+                    self.manual.log.appendPlainText("Layout · " + message)
+                if messages:
+                    self.manual.status.setText(self.manual.status.text() + f" · {len(messages)} Layout-Hinweise")
+
+            from .panel_designer import review_export
+            review_export(self, res.folder, reviewed)
             return
         self.machine.last_built = _dt.datetime.now().isoformat(timespec="minutes")
         self.save()
@@ -1791,6 +1823,8 @@ class SettingsView(QWidget):
                                        icon_name="upload", slot=self._check_now)
         row.addWidget(self.check_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         ul.addLayout(row)
+        ul.addWidget(action_button("Was ist neu?", variant="link", size="sm",
+                                   slot=lambda: self.win.updates.show_whats_new()))
         self.update_result = label("", None, wrap=True)
         self.update_result.setTextFormat(Qt.TextFormat.RichText)
         self.update_result.hide()
@@ -1970,7 +2004,10 @@ class MainWindow(QMainWindow):
         self.split.addWidget(self.view_stack)
         self.split.setStretchFactor(1, 1)
         self.split.setSizes([THEME.sidebar_default_width, 1220])
-        rl.addWidget(self.split)
+        self.designer = None
+        self.pages = ViewStack()
+        self.pages.addWidget(self.split)
+        rl.addWidget(self.pages)
         self.setCentralWidget(root)
 
         self._saved_sidebar_width = THEME.sidebar_default_width
@@ -2010,7 +2047,31 @@ class MainWindow(QMainWindow):
         if updater.is_frozen():
             self.updates.start()
 
+    def open_designer(self, session):
+        from .panel_designer import PanelDesigner
+        self.designer = PanelDesigner(self, session)
+        self.designer.leave.connect(self.close_designer)
+        self.pages.addWidget(self.designer)
+        self.pages.setCurrentWidget(self.designer)
+
+    def close_designer(self, export):
+        self.pages.setCurrentWidget(self.split)
+        self.pages.removeWidget(self.designer)
+        self.designer.deleteLater()
+        self.designer = None
+        if export:
+            self.workspace.build_panel()
+
     def _handle_window_escape(self) -> None:
+        if self.designer:
+            designer = self.designer
+
+            def escaped(handled):
+                if not handled and self.designer is designer:
+                    designer.back()
+
+            designer.web.page().runJavaScript("window.designer?.escape()", escaped)
+            return
         if self.machines.create_row.isVisible():
             self.machines._cancel_new_machine()
         elif self.view_stack.currentWidget() is not self.workspace:
@@ -2156,6 +2217,9 @@ class MainWindow(QMainWindow):
         self._open_initial()
 
     def closeEvent(self, e):
+        if self.designer and not self.designer.confirm_leave():
+            e.ignore()
+            return
         if self.workspace.thread is not None:
             QMessageBox.information(self, "Bitte warten", "Die Anleitung wird gerade erstellt.")
             e.ignore()

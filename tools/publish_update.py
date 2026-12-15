@@ -14,7 +14,6 @@ import datetime as dt
 import hashlib
 import json
 import os
-import re
 import shutil
 import sys
 from pathlib import Path
@@ -25,6 +24,7 @@ for _stream in (sys.stdout, sys.stderr):   # Windows consoles are not UTF-8 by d
         _stream.reconfigure(encoding="utf-8", errors="replace")
 sys.path.insert(0, str(ROOT / "src"))
 from clipbook.updater import parse_version  # noqa: E402
+from clipbook.changelog import export_changelog, notes_for  # noqa: E402
 
 
 def sha256(path: Path) -> str:
@@ -33,15 +33,6 @@ def sha256(path: Path) -> str:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
-
-
-def notes_for(version: str) -> str:
-    log = ROOT / "CHANGELOG.md"
-    if not log.exists():
-        return ""
-    text = log.read_text(encoding="utf-8")
-    m = re.search(rf"^## \[?{re.escape(version)}\]?.*?$(.*?)(?=^## |\Z)", text, re.M | re.S)
-    return m.group(1).strip() if m else ""
 
 
 def atomic_write(path: Path, text: str) -> None:
@@ -96,6 +87,9 @@ def main() -> None:
     if len(versions) != 1:
         sys.exit(f"Unterschiedliche Versionen: {versions}")
     version = versions.pop()
+    notes = notes_for(version)
+    if not notes:
+        sys.exit(f"In CHANGELOG.md fehlen die Release-Notizen für {version}")
 
     feed = args.to
     feed.mkdir(parents=True, exist_ok=True)
@@ -111,10 +105,11 @@ def main() -> None:
     for a in assets:
         copy_verified(a["_src"], feed / a["file"], a["sha256"])
     manifest.update({"version": version, "released": dt.date.today().isoformat(),
-                     "notes": notes_for(version) or manifest.get("notes", "")})
+                     "notes": notes})
     manifest.setdefault("assets", {})
     for a in assets:
         manifest["assets"][a["platform"]] = {"file": a["file"], "sha256": a["sha256"], "size": a["size"]}
+    export_changelog(feed, current=version)
     atomic_write(manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False))
 
     # history + cleanup of old installers

@@ -15,7 +15,9 @@ BUNDLE_ID = re.search(r'BUNDLE_ID = "([^"]+)"', init).group(1)
 ICON = ROOT / "packaging" / "icon"
 
 datas = collect_data_files("docx") + collect_data_files("docxcompose") + collect_data_files("certifi") + [
+    (str(ROOT / "CHANGELOG.md"), "clipbook"),
     (str(ROOT / "src" / "clipbook" / "gui" / "assets"), "clipbook/gui/assets"),
+    (str(ROOT / "src" / "clipbook" / "panel" / "designer"), "clipbook/panel/designer"),
     (str(ROOT / "src" / "clipbook" / "panel" / "template"), "clipbook/panel/template")]
 hidden = ["truststore"]
 if sys.platform == "win32":
@@ -23,8 +25,8 @@ if sys.platform == "win32":
 
 a = Analysis([str(ROOT / "packaging" / "launch.py")], pathex=[str(ROOT / "src")], datas=datas,
              hiddenimports=hidden,
-             excludes=["tkinter", "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.Qt3DCore",
-                       "PySide6.QtQuick", "PySide6.QtQml", "PySide6.QtMultimedia", "PySide6.QtCharts",
+             excludes=["tkinter", "PySide6.Qt3DCore",
+                       "PySide6.QtMultimedia", "PySide6.QtCharts",
                        "PySide6.QtDataVisualization", "PySide6.QtWebSockets"])
 pyz = PYZ(a.pure)
 version_file = str(ROOT / "build" / "version_info.txt") if sys.platform == "win32" else None
